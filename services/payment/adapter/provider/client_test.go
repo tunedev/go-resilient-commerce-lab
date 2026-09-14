@@ -2,6 +2,7 @@ package provider_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,50 @@ func newServer(t *testing.T) (*httptest.Server, *mockpay.Provider) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	return server, p
+}
+
+// fakeProviderHandler serves the outcomes mockpay deliberately never
+// produces - an unparseable body, or valid JSON carrying a status the client
+// does not recognise - keyed by idempotency_key for POST and by path for
+// GET, so one server covers every error-path test below.
+func fakeProviderHandler(t *testing.T) http.HandlerFunc {
+	t.Helper()
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/charges":
+			var req struct {
+				IdempotencyKey string `json:"idempotency_key"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("fake provider: decode request: %v", err)
+				return
+			}
+			switch req.IdempotencyKey {
+			case "key_bad_json":
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("{not valid json"))
+			case "key_unknown_status":
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"charge_id":"ch_should_not_leak","status":"pending"}`))
+			default:
+				t.Errorf("fake provider: unexpected idempotency_key %q", req.IdempotencyKey)
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/charges/key_bad_json":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("{not valid json"))
+		case r.Method == http.MethodGet && r.URL.Path == "/charges/key_server_error":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			t.Errorf("fake provider: unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}
+}
+
+func newFakeServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(fakeProviderHandler(t))
+	t.Cleanup(server.Close)
+	return server
 }
 
 func chargeInput(idempotencyKey, paymentMethodID string) app.ChargeInput {
@@ -155,5 +200,79 @@ func TestChargeByKeyReturnsNotFoundWhenNothingLanded(t *testing.T) {
 	_, err = queryClient.ChargeByKey(context.Background(), "key_timeout_uncharged")
 	if !errors.Is(err, app.ErrChargeNotFound) {
 		t.Errorf("err = %v, want app.ErrChargeNotFound", err)
+	}
+}
+
+// TestChargeOnAnUnparseableBodyReturnsAnErrorAndTheZeroResult would pass if
+// a 200 whose body fails to decode returned anything other than the zero
+// ChargeResult - mockpay never sends this, so it is exercised with a fake
+// server instead.
+func TestChargeOnAnUnparseableBodyReturnsAnErrorAndTheZeroResult(t *testing.T) {
+	server := newFakeServer(t)
+	client := provider.NewClient(server.URL, time.Second)
+
+	res, err := client.Charge(context.Background(), chargeInput("key_bad_json", "pm_ok"))
+	if err == nil {
+		t.Fatal("Charge: expected an error on an unparseable body, got nil")
+	}
+	if res != (app.ChargeResult{}) {
+		t.Errorf("res = %+v, want the zero value on error", res)
+	}
+}
+
+// TestChargeOnAnUnrecognizedStatusReturnsAnErrorAndTheZeroResult would pass
+// if a 200 carrying a status the client does not recognise leaked the
+// partially decoded charge_id through Reference instead of returning the
+// zero ChargeResult. That leak is the exact defect app/charge.go:103 cannot
+// tolerate: it reads result.Reference unconditionally when settling.
+func TestChargeOnAnUnrecognizedStatusReturnsAnErrorAndTheZeroResult(t *testing.T) {
+	server := newFakeServer(t)
+	client := provider.NewClient(server.URL, time.Second)
+
+	res, err := client.Charge(context.Background(), chargeInput("key_unknown_status", "pm_ok"))
+	if err == nil {
+		t.Fatal("Charge: expected an error on an unrecognized status, got nil")
+	}
+	if res != (app.ChargeResult{}) {
+		t.Errorf("res = %+v, want the zero value on error", res)
+	}
+	if res.Reference != "" {
+		t.Errorf("res.Reference = %q, want empty - the decoded charge_id must not leak", res.Reference)
+	}
+}
+
+// TestChargeByKeyOnANon404ErrorStatusReturnsAnErrorAndTheZeroResult would
+// pass if a status other than 200 or 404 were mapped to app.ErrChargeNotFound
+// instead of a plain error, which would make the reconciler treat "the
+// provider is failing" as "definitely never charged".
+func TestChargeByKeyOnANon404ErrorStatusReturnsAnErrorAndTheZeroResult(t *testing.T) {
+	server := newFakeServer(t)
+	client := provider.NewClient(server.URL, time.Second)
+
+	res, err := client.ChargeByKey(context.Background(), "key_server_error")
+	if err == nil {
+		t.Fatal("ChargeByKey: expected an error on a 500, got nil")
+	}
+	if errors.Is(err, app.ErrChargeNotFound) {
+		t.Error("err wraps app.ErrChargeNotFound, want a plain error for a non-404 status")
+	}
+	if res != (app.ChargeResult{}) {
+		t.Errorf("res = %+v, want the zero value on error", res)
+	}
+}
+
+// TestChargeByKeyOnAnUnparseableBodyReturnsAnErrorAndTheZeroResult would
+// pass if a 200 whose body fails to decode returned anything other than the
+// zero ChargeResult.
+func TestChargeByKeyOnAnUnparseableBodyReturnsAnErrorAndTheZeroResult(t *testing.T) {
+	server := newFakeServer(t)
+	client := provider.NewClient(server.URL, time.Second)
+
+	res, err := client.ChargeByKey(context.Background(), "key_bad_json")
+	if err == nil {
+		t.Fatal("ChargeByKey: expected an error on an unparseable body, got nil")
+	}
+	if res != (app.ChargeResult{}) {
+		t.Errorf("res = %+v, want the zero value on error", res)
 	}
 }
