@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -270,8 +271,9 @@ func TestReconcileRecoversAStaleReconcilingPayment(t *testing.T) {
 // TestPromoteStaleProcessingLeavesAFreshRowAlone for the reclaim path: a
 // reconciling row leased moments ago by a live worker must not be reclaimed
 // by a second pass, or two workers would reconcile the same payment
-// concurrently. explodingServer proves the payment was never queried, and
-// settled counts 0 proves it was never touched at all.
+// concurrently. explodingServer proves the payment was never queried;
+// settled counts 0 and an unchanged attempt_count together prove it was
+// never reclaimed, since status alone would read "reconciling" either way.
 func TestReconcileLeavesAFreshlyLeasedReconcilingPaymentAlone(t *testing.T) {
 	ctx, pool, store := newReconcileStore(t)
 	seedReconcilingPayment(t, ctx, pool, "pay_leased", "key_leased", time.Now())
@@ -289,6 +291,46 @@ func TestReconcileLeavesAFreshlyLeasedReconcilingPaymentAlone(t *testing.T) {
 	}
 	if status := getPaymentStatus(t, ctx, pool, "pay_leased"); status != string(domain.StatusReconciling) {
 		t.Errorf("status = %q, want reconciling (untouched)", status)
+	}
+	got, err := store.ByID(ctx, "pay_leased")
+	if err != nil {
+		t.Fatalf("ByID: %v", err)
+	}
+	if got.AttemptCount != 1 {
+		t.Errorf("AttemptCount = %d, want 1 (unchanged): a reclaim would have bumped it", got.AttemptCount)
+	}
+}
+
+// TestReconcileClaimsAStaleReconcilingRowOverAFloodOfFreshUnknownRows proves
+// the claim orders candidates by updated_at rather than last_polled_at. A
+// long-abandoned reconciling row carries a real, if old, last_polled_at from
+// its last claim, while a flood of freshly arrived unknown rows all carry a
+// NULL last_polled_at (never claimed). Ordering by last_polled_at NULLS FIRST
+// would put every one of those NULLs ahead of the old timestamp no matter how
+// stale it is, so with more fresh rows than BatchSize the abandoned row would
+// never be claimed at all - reachable in principle, starved in practice.
+func TestReconcileClaimsAStaleReconcilingRowOverAFloodOfFreshUnknownRows(t *testing.T) {
+	ctx, pool, store := newReconcileStore(t)
+	server := newMockPayServer(t, 0)
+	seedReconcilingPayment(t, ctx, pool, "pay_starved", "key_starved", time.Now().Add(-2*time.Hour))
+	for i := range 5 {
+		id := fmt.Sprintf("pay_flood_%d", i)
+		key := fmt.Sprintf("key_flood_%d", i)
+		seedUnknownPayment(t, ctx, pool, id, key, time.Now())
+	}
+
+	queryClient := provider.NewClient(server.URL, time.Second)
+	opts := defaultReconcilerOptions()
+	opts.BatchSize = 3
+	opts.StaleProcessingAfter = time.Hour
+	reconciler := app.NewReconciler(store, queryClient, silentLogger(), opts)
+
+	if _, err := reconciler.ReconcileOnce(ctx); err != nil {
+		t.Fatalf("ReconcileOnce: %v", err)
+	}
+
+	if status := getPaymentStatus(t, ctx, pool, "pay_starved"); status != string(domain.StatusFailed) {
+		t.Errorf("status = %q, want failed: the abandoned reconciling row must be claimed even under a flood of fresher unknown rows", status)
 	}
 }
 

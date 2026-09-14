@@ -36,21 +36,24 @@ type PaymentStore interface {
 	ByID(ctx context.Context, id string) (domain.Payment, error)
 
 	// ClaimReconcilable moves up to limit payments to reconciling and returns
-	// them, oldest unpolled first. A payment already unknown is always a
-	// candidate. A payment already reconciling is a candidate too once its
-	// updated_at is older than staleAfter: an earlier pass claimed it and
-	// never settled it - a crash, a cancelled context, a failed Settle - and
-	// it is presumed abandoned. updated_at, not last_polled_at, is the
-	// staleness signal, because it is NOT NULL and is stamped unconditionally
-	// by every mutating path, so a claimed row can never carry a timestamp too
-	// empty to ever compare stale again. Reclaiming a stale reconciling row is
-	// a lease renewal, not a transition: it stamps attempt_count and
-	// last_polled_at and leaves status where it is; unknown -> reconciling is
-	// the only status change this makes, and that is the one edge the domain
-	// allows out of unknown. Claimed rows are locked for the transaction with
-	// FOR UPDATE SKIP LOCKED so a second worker takes different rows rather
-	// than queueing; the status guard in the UPDATE is what makes a double
-	// claim harmless regardless.
+	// them, oldest touched first by updated_at. A payment already unknown is
+	// always a candidate. A payment already reconciling is a candidate too
+	// once its updated_at is older than staleAfter: an earlier pass claimed it
+	// and never settled it - a crash, a cancelled context, a failed Settle -
+	// and it is presumed abandoned. updated_at, not last_polled_at, is both
+	// the staleness signal and the sort key, because it is NOT NULL and is
+	// stamped unconditionally by every mutating path: a claimed row can never
+	// carry a timestamp too empty to ever compare stale again, and ordering
+	// by it means a long-abandoned reconciling row always sorts ahead of
+	// freshly claimed or freshly arrived rows instead of being starved by
+	// them. Reclaiming a stale reconciling row is a lease renewal, not a
+	// transition: it stamps attempt_count and last_polled_at and leaves
+	// status where it is; unknown -> reconciling is the only status change
+	// this makes, and that is the one edge the domain allows out of unknown.
+	// Claimed rows are locked for the transaction with FOR UPDATE SKIP LOCKED
+	// so a second worker takes different rows rather than queueing; the
+	// status guard in the UPDATE is what makes a double claim harmless
+	// regardless.
 	ClaimReconcilable(ctx context.Context, staleAfter time.Duration, limit int) ([]domain.Payment, error)
 
 	// PromoteStaleProcessing moves payments left in processing for longer than

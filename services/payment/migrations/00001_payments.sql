@@ -17,7 +17,7 @@ CREATE TABLE payments (
 );
 
 CREATE INDEX payments_reconcilable
-    ON payments (last_polled_at NULLS FIRST)
+    ON payments (updated_at)
     WHERE status IN ('unknown', 'reconciling');
 
 -- +goose Down
