@@ -94,9 +94,10 @@ Spans are batched and exported over OTLP to the collector, which forwards them
 to Jaeger. Each request produces one server span, named after its route pattern
 for every route registered through `httpx.Route`, and the request-duration
 histogram carries that same pattern as an `http.route` label. The `/metrics`
-scrape is registered with `mux.Handle` instead, so it gets neither. There are no per-query database spans, and no outgoing HTTP client is
-instrumented, so a payment-service request and the provider request it causes
-land in two separate traces. Metrics take a different path entirely: Prometheus
+scrape is registered with `mux.Handle` instead, so it gets neither. There are
+no per-query database spans, and no outgoing HTTP client is instrumented, so a
+payment-service request and the provider request it causes land in two
+separate traces. Metrics take a different path entirely: Prometheus
 pulls `/metrics` from each scraped service, so the metric path never touches the
 collector. Grafana reads both.
 

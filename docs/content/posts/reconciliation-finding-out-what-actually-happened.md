@@ -270,9 +270,9 @@ that caused the hole.
 > Every non-terminal state must be reachable by a claim, and the claim must key
 > on a column that is `NOT NULL` and stamped by every writer.
 
-`updated_at` qualifies and `last_polled_at` does not. Only four statements in
-the service touch the payments table, and the three `UPDATE`s all carry
-`updated_at = now()` unconditionally, so the lease cannot silently stop
+`updated_at` qualifies and `last_polled_at` does not. Only four writing
+statements touch the payments table, and the three `UPDATE`s among them all
+carry `updated_at = now()` unconditionally, so the lease cannot silently stop
 renewing. The second clause of that rule is the one I did not have, and it is
 the one that would have prevented the reintroduction.
 
@@ -377,17 +377,17 @@ timeout_but_charged_test.go:122: charged.Status = "failed", want unknown
 charge under this key and the reconciler decides that means the money moved:
 
 ```
-timeout_but_charged_test.go:174: uncharged.Status after reconcile = "succeeded", want failed
-timeout_but_charged_test.go:190: uncharged payment has 0 PaymentFailed events, want 1
+timeout_but_charged_test.go:178: uncharged.Status after reconcile = "succeeded", want failed
+timeout_but_charged_test.go:198: uncharged payment has 0 PaymentFailed events, want 1
 ```
 
 **Making the mock provider hang before recording instead of after** -- so the
 charged half never actually lands its charge:
 
 ```
-timeout_but_charged_test.go:163: charged.Status after reconcile = "failed", want succeeded
-timeout_but_charged_test.go:166: charged.ProviderReference after reconcile is empty, want non-empty
-timeout_but_charged_test.go:187: charged payment has 0 PaymentSucceeded events, want 1
+timeout_but_charged_test.go:167: charged.Status after reconcile = "failed", want succeeded
+timeout_but_charged_test.go:170: charged.ProviderReference after reconcile is empty, want non-empty
+timeout_but_charged_test.go:195: charged payment has 0 PaymentSucceeded events, want 1
 ```
 
 That third one is the twin's own mechanism under test. The two halves differ in

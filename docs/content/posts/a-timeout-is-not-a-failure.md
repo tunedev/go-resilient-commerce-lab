@@ -159,7 +159,10 @@ exists precisely to catch what the Go layer misses, and a guard hand-copied from
 the thing it backstops stops being an independent check the moment someone edits
 one and not the other. Two sources of truth for one rule is the defect; the
 hand-copy is only how it showed up. `PredecessorsOf` now inverts the domain's
-map at call time, so the edge is written in exactly one place.
+map at call time, so `Settle`'s edge is written in exactly one place. The claim
+and the promotion out of `processing` carry their own edges hard-coded in SQL
+and never consult `PredecessorsOf` -- both are legal today, but that is a
+separate claim from the one `Settle` makes.
 
 **Three: the column cannot hold a status nobody declared.**
 
@@ -221,8 +224,8 @@ into an unpaid one. What catches it is a single test, and the output is the
 whole point of writing that test:
 
 ```
-charge_test.go:157: Settle next = "failed", want "unknown"
-charge_test.go:163: EventType = "PaymentFailed", want PaymentUnknown
+charge_test.go:195: Settle next = "failed", want "unknown"
+charge_test.go:201: EventType = "PaymentFailed", want PaymentUnknown
 ```
 
 The other ten tests in the package pass. The only other thing in the repository
