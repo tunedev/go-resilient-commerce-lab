@@ -510,7 +510,11 @@ type ChargeCommand struct {
 }
 
 func NewCharge(store PaymentStore, charger Charger, newID func() string) *Charge
-func (uc *Charge) Execute(ctx context.Context, cmd ChargeCommand) (domain.Payment, error)
+
+// Execute charges cmd. The bool reports whether this call created the payment:
+// true for a new charge, false when a previously used idempotency key replayed
+// an existing one. The HTTP adapter answers 201 or 200 from it.
+func (uc *Charge) Execute(ctx context.Context, cmd ChargeCommand) (domain.Payment, bool, error)
 ```
 
 **`Charger` and `ChargeQuerier` are two interfaces on purpose.** One adapter implements both, but the reconciler in Task 8 accepts only a `ChargeQuerier`. It therefore cannot re-charge — not because it remembers not to, but because it holds no value with a `Charge` method on it. This is the compile-time layer of the unknown invariant, and it is cheaper and more honest than the `FailureCause` trick the spec describes for Epic D.
@@ -529,7 +533,7 @@ func (uc *Charge) Execute(ctx context.Context, cmd ChargeCommand) (domain.Paymen
 
 Step 5 has no branch that inspects the error's kind. A timeout, a refused connection, a `503` and a garbled body are all the same thing to this code: *the provider did not tell us what happened.* Resisting the urge to classify here is the point.
 
-The returned `domain.Payment` carries a zero `CreatedAt` when this call created it and a real one when it was read back, and the HTTP adapter uses that to answer 201 against 200 — the same convention as `services/inventory/app/reserve.go`.
+**The created flag is explicit, not inferred from `CreatedAt`.** Inventory signals a replay by returning a reservation the caller built in memory, with a zero `CreatedAt`. That does not transfer here: `Execute` ends by returning `store.Settle`, which is a database row with `created_at` populated, so both the new and the replayed path would look identical. The bool says it outright.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -795,6 +799,8 @@ func Register(mux *http.ServeMux, h *Handler)
 POST /payments        -> 201 new, 200 replay
 GET  /payments/{id}   -> 200
 ```
+
+`Charge.Execute` returns `(domain.Payment, bool, error)`; the bool is true only when this call created the payment, and is what selects 201 over 200. Do not infer it from `CreatedAt` — every path returns a row with that field populated.
 
 **Request:** `{"order_id", "amount_minor", "currency", "payment_method_id", "idempotency_key"}`
 **Response:** `{"payment_id", "order_id", "status", "amount_minor", "currency", "provider_reference"}`
