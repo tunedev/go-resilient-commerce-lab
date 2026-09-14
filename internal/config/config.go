@@ -34,11 +34,6 @@ func Load(serviceName string) (Config, error) {
 		return Config{}, fmt.Errorf("config: DATABASE_DSN is required")
 	}
 
-	providerBaseURL, ok := os.LookupEnv("PROVIDER_BASE_URL")
-	if !ok || providerBaseURL == "" {
-		return Config{}, fmt.Errorf("config: PROVIDER_BASE_URL is required")
-	}
-
 	level, err := parseLevel(env("LOG_LEVEL", "info"))
 	if err != nil {
 		return Config{}, err
@@ -89,7 +84,7 @@ func Load(serviceName string) (Config, error) {
 		ShutdownTimeout:          shutdownTimeout,
 		ReservationTTL:           reservationTTL,
 		ReservationSweepInterval: reservationSweepInterval,
-		ProviderBaseURL:          providerBaseURL,
+		ProviderBaseURL:          env("PROVIDER_BASE_URL", ""),
 		ProviderTimeout:          providerTimeout,
 		ReconcileInterval:        reconcileInterval,
 		ReconcileAgeCap:          reconcileAgeCap,

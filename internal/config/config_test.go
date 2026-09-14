@@ -11,7 +11,6 @@ import (
 
 func TestLoadAppliesDefaults(t *testing.T) {
 	t.Setenv("DATABASE_DSN", "postgres://localhost/orders")
-	t.Setenv("PROVIDER_BASE_URL", "http://provider.local")
 
 	cfg, err := config.Load("order")
 	if err != nil {
@@ -42,8 +41,8 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.ReservationSweepInterval != 30*time.Second {
 		t.Errorf("ReservationSweepInterval = %v, want %v", cfg.ReservationSweepInterval, 30*time.Second)
 	}
-	if cfg.ProviderBaseURL != "http://provider.local" {
-		t.Errorf("ProviderBaseURL = %q, want %q", cfg.ProviderBaseURL, "http://provider.local")
+	if cfg.ProviderBaseURL != "" {
+		t.Errorf("ProviderBaseURL = %q, want empty: only the payment service needs it", cfg.ProviderBaseURL)
 	}
 	if cfg.ProviderTimeout != 5*time.Second {
 		t.Errorf("ProviderTimeout = %v, want %v", cfg.ProviderTimeout, 5*time.Second)
@@ -65,19 +64,6 @@ func TestLoadFailsWithoutRequiredValue(t *testing.T) {
 		t.Fatal("Load succeeded without DATABASE_DSN, want error")
 	}
 	if !strings.Contains(err.Error(), "DATABASE_DSN") {
-		t.Errorf("error %q does not name the missing variable", err)
-	}
-}
-
-func TestLoadFailsWithoutProviderBaseURL(t *testing.T) {
-	t.Setenv("DATABASE_DSN", "postgres://localhost/orders")
-	t.Setenv("PROVIDER_BASE_URL", "")
-
-	_, err := config.Load("order")
-	if err == nil {
-		t.Fatal("Load succeeded without PROVIDER_BASE_URL, want error")
-	}
-	if !strings.Contains(err.Error(), "PROVIDER_BASE_URL") {
 		t.Errorf("error %q does not name the missing variable", err)
 	}
 }

@@ -263,7 +263,7 @@ git commit -m "feat(payment): payment state machine as pure functions"
 func FS() fs.FS
 
 // internal/config — four fields added to the existing Config struct
-ProviderBaseURL     string        // PROVIDER_BASE_URL, required
+ProviderBaseURL     string        // PROVIDER_BASE_URL, default "" (payment only)
 ProviderTimeout     time.Duration // PROVIDER_TIMEOUT, default 5s
 ReconcileInterval   time.Duration // RECONCILE_INTERVAL, default 10s
 ReconcileAgeCap     time.Duration // RECONCILE_AGE_CAP, default 5m
@@ -271,9 +271,11 @@ ReconcileAgeCap     time.Duration // RECONCILE_AGE_CAP, default 5m
 
 `ProviderTimeout` defaults to `5s` rather than something shorter because `pm_slow_3s` must succeed, and it succeeds after three seconds. Tests that exercise the timeout modes construct the client with their own short timeout rather than waiting.
 
-`ProviderBaseURL` is required and has no default: a payment service pointed at nothing should fail at startup, not at the first charge. It goes through the same required-variable path as `DATABASE_DSN`. The three durations go through the existing `parseDuration` helper, so a malformed value fails at startup naming the variable.
+`ProviderBaseURL` defaults to empty and is **not** required by `config.Load`. `Config` is shared by every service binary, and `Load` may hard-require only what every service needs — `DATABASE_DSN` qualifies, a payment provider URL does not. Making it required here stops `order` and `inventory` booting. A payment service pointed at nothing must still fail at startup rather than at the first charge, so that check lives in `cmd/payment/main.go` (Task 10), which is the only place that knows it is needed.
 
-Add assertions for all four to `TestLoadAppliesDefaults` and `TestLoadReadsOverrides`, and a case asserting `Load` fails naming `PROVIDER_BASE_URL` when it is unset.
+The three durations go through the existing `parseDuration` helper, so a malformed value fails at startup naming the variable.
+
+Add assertions for all four to `TestLoadAppliesDefaults` and `TestLoadReadsOverrides`. **`TestLoadAppliesDefaults` must set only `DATABASE_DSN`** — it is the one test that loads configuration the way a service actually does, and any other variable it sets is a blind spot in exactly the shape that lets a shared-config change break a service silently.
 
 - [ ] **Step 1: Write `00001_payments.sql`**
 
@@ -850,6 +852,8 @@ git commit -m "feat(payment): charge and read endpoints"
 - Modify: `deploy/docker-compose.yml`, `deploy/prometheus.yml`
 
 `cmd/payment/main.go` mirrors `cmd/inventory/main.go`. Read it and follow it exactly: config, logger, `slog.SetDefault`, otelx with a deferred flush registered before any later `return err`, pool, **migrations before the server listens**, routes, then the HTTP server, the outbox publisher and the reconciler under one `errgroup`.
+
+**Require `PROVIDER_BASE_URL` here.** `config.Load` leaves it empty because `Config` is shared with services that have no provider. `main` returns an error naming the variable when it is empty, before building anything — a payment service pointed at nothing must fail at startup, not at the first charge.
 
 **Wire the reconciler.** `app.NewReconciler(store, providerClient, logger, app.ReconcilerOptions{Interval: cfg.ReconcileInterval, AgeCap: cfg.ReconcileAgeCap, BatchSize: 50})` and `group.Go(func() error { return reconciler.Run(groupCtx) })`. A reconciler that is constructed but never started compiles, passes every test, and means unknown payments stay unknown forever.
 
