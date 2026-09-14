@@ -393,9 +393,9 @@ which forces the server's pool to build a physical connection for each. It is
 the out-of-process twin of `warmPool`. With it, the same restart-then-one-run
 trial detects the break every time; without it, it detects nothing.
 
-That makes four instances in this project of one class of bug -- a test that
-cannot tell working code from broken -- each one found at a layer below the
-last. Statement semantics: the first epic's outbox test, which passed with
+That makes four instances across the first two epics of one class of bug -- a
+test that cannot tell working code from broken -- each one found at a layer
+below the last. Statement semantics: the first epic's outbox test, which passed with
 `SKIP LOCKED` deleted because plain `FOR UPDATE` is also correct. Goroutine
 scheduling: the deleted sweeper test, whose two goroutines never overlapped.
 Connection acquisition: the barrier test, whose losers were still authenticating

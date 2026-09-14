@@ -3,8 +3,8 @@ title: "System topology"
 description: "The order path, the four separate databases, and the transaction boundary that holds one order together."
 ---
 
-An interactive walk through what runs today: one client, two services, four
-separate databases (two of them written to), two background publishers, and
+An interactive walk through what runs today: one client, four services, four
+separate databases (three of them written to), three background publishers, and
 the telemetry stack. Pick a path from the tab bar and step through it; drag
 nodes to rearrange, and press `T` to switch themes.
 
@@ -18,12 +18,13 @@ inside one transaction against one database, and the diagram draws that boundary
 as the loudest thing on the canvas. It is a boundary in both directions: nothing
 inside it can commit alone, and nothing outside it can join.
 
-`inventory` is now written to, but by the inventory service's own transactions,
-never by the order-service transaction above: nothing in this diagram's order
-path reads or writes it. `payments` and `notifications` remain created by the
-same Postgres container with nothing reading or writing them at all. All three
-are drawn because their separateness is what makes the boundary meaningful: a
-transaction spanning two of them is not discouraged, it is impossible.
+`inventory` and `payments` are now written to, but each by its own service's
+transactions, never by the order-service transaction above: nothing in this
+diagram's order path reads or writes either of them. `notifications` remains
+created by the same Postgres container with nothing reading or writing it at
+all. All three are drawn because their separateness is what makes the boundary
+meaningful: a transaction spanning two of them is not discouraged, it is
+impossible.
 
 ## Components
 
@@ -32,19 +33,26 @@ transaction spanning two of them is not discouraged, it is impossible.
 | `labctl` | The Go CLI that drives the lab and asserts its own outcomes. |
 | `order-service` | Serves `POST /orders`, `GET /orders/{id}`, `/healthz`, `/readyz` and `/metrics` on `:8080`. This diagram walks its write path. |
 | `inventory-service` | Serves `PUT /inventory/items/{sku}`, `POST /inventory/reservations`, the commit and release routes, `/healthz`, `/readyz` and `/metrics` on `:8080` (published on host port `8081`). The order service never calls it; nothing in this diagram's paths does either. |
+| `payment-service` | Serves `POST /payments`, `GET /payments/{id}`, `/healthz`, `/readyz` and `/metrics` on `:8080` (published on host port `8082`). Calls the mock payment provider; nothing calls it. |
+| `mock-payment-provider` | A stateless test double serving `POST /charges`, `GET /charges/{idempotency_key}`, `GET /admin/stats/{idempotency_key}`, `/healthz`, `/readyz` and `/metrics` on `:8080` (published on host port `8083`). Six magic `payment_method_id` values select its behaviour. It has no database and is handed no `DATABASE_DSN`. |
 | `orders` database | Holds `orders`, `order_items`, `outbox_events` and `idempotency_keys`. |
 | `inventory` database | Holds `inventory_items`, `inventory_reservations` and its own `outbox_events`. Read and written only by inventory-service. |
-| `payments`, `notifications` | Separate databases in the same Postgres container. No reader, no writer. |
-| outbox publishers | One goroutine per service, each in its own process, each claiming its own database's due outbox rows with `FOR UPDATE SKIP LOCKED` and handing them to a sink. |
-| expiry sweeper | A goroutine in the inventory-service process. Claims reservations past `expires_at` with `FOR UPDATE SKIP LOCKED`, expires them and returns their quantity to available stock. Has no order-service counterpart. |
-| log sink | The only `Sink` implementation. Writes a structured log line and reports success. Used by both publishers. |
+| `payments` database | Holds `payments` and its own `outbox_events`. Read and written only by payment-service. |
+| `notifications` | A separate database in the same Postgres container. No reader, no writer. |
+| outbox publishers | One goroutine per stateful service, each in its own process, each claiming its own database's due outbox rows with `FOR UPDATE SKIP LOCKED` and handing them to a sink. |
+| expiry sweeper | A goroutine in the inventory-service process. Claims reservations past `expires_at` with `FOR UPDATE SKIP LOCKED`, expires them and returns their quantity to available stock. Has no counterpart in the other services. |
+| reconciler | A goroutine in the payment-service process. Claims payments left in `unknown` or in a stale `reconciling` lease, asks the provider what it recorded under each payment's idempotency key, and settles them. It holds a `ChargeQuerier`, which has no `Charge` method, so it cannot take money. |
+| log sink | The only `Sink` implementation. Writes a structured log line and reports success. Used by every publisher. |
 | `otel-collector` | Receives OTLP over gRPC on `:4317`, batches, and exports to Jaeger. A traces pipeline only. |
 | Jaeger | Trace storage and UI on `:16686`. |
-| Prometheus | Scrapes `order:8080/metrics` and `inventory:8080/metrics` directly on a five second interval. |
+| Prometheus | Scrapes `order:8080/metrics`, `inventory:8080/metrics` and `payment:8080/metrics` directly on a five second interval. The mock payment provider is not scraped. |
 | Grafana | Published on host port `3300`. Provisioned with Prometheus and Jaeger as datasources. |
 
-There is no message broker in this system, and no payment or notification
-service. The event path ends at the log sink.
+There is no message broker in this system, and no notification service. No
+business service calls another: order, inventory and payment are independent,
+each against its own database. The one cross-process call anywhere here is
+payment-service to the mock payment provider, which stands in for an external
+system rather than being a peer. The event path ends at the log sink.
 
 ## The paths
 
@@ -83,10 +91,14 @@ retry limit the row is marked `dead_lettered` and logged.
 ### Traces and metrics
 
 Spans are batched and exported over OTLP to the collector, which forwards them
-to Jaeger. Each request produces one server span named after its route pattern;
-there are no per-query database spans. Metrics take a different path entirely:
-Prometheus pulls `/metrics` from each service, so the metric path never touches
-the collector. Grafana reads both.
+to Jaeger. Each request produces one server span, named after its route pattern
+for every route registered through `httpx.Route`, and the request-duration
+histogram carries that same pattern as an `http.route` label. The `/metrics`
+scrape is registered with `mux.Handle` instead, so it gets neither. There are no per-query database spans, and no outgoing HTTP client is
+instrumented, so a payment-service request and the provider request it causes
+land in two separate traces. Metrics take a different path entirely: Prometheus
+pulls `/metrics` from each scraped service, so the metric path never touches the
+collector. Grafana reads both.
 
 ## The mode toggle
 

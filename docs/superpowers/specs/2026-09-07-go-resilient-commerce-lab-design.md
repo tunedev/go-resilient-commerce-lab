@@ -612,8 +612,8 @@ and CI exist before there is anything to observe or break.
 |---|---|---|---|
 | A | Foundation and idempotency | Repo, compose, Postgres, order-service, `POST /orders`, idempotency keys, OTel tracing, structured logs, CI, Hugo site | `duplicate-order` |
 | B | Inventory and overselling | inventory-service, atomic reservation, commit, release, expiry sweeper | `last-playstation` |
-| C | Payment and the unknown state | payment-service, mock payment provider with six modes, `unknown` status, reconciliation worker | `timeout-but-charged` |
-| D | Saga orchestration | `order_sagas`, event-driven advance, timer sweeper, compensation, the four-layer unknown invariant, `manual_review` | full order flow, both outcomes |
+| C | Payment and the unknown state | payment-service, mock payment provider with six modes, `unknown` status, reconciliation worker | `TestATimeoutThatChargedAndATimeoutThatDidNotEndOppositely` (integration test) |
+| D | Saga orchestration | `order_sagas`, event-driven advance, timer sweeper, compensation, the four-layer unknown invariant, `manual_review` | `timeout-but-charged`, full order flow, both outcomes |
 | E | Outbox and duplicate events | Outbox tables, `SKIP LOCKED` publisher, Redpanda wiring, `processed_events` inbox dedupe | `duplicate-event` |
 | F | Notifications and resilience | notification-service, notification outbox, mock email provider, backoff with jitter, retry classification, circuit breaker, DLQ with admin inspect and retry | `email-crash` |
 | G | Observability deepening | Prometheus, Grafana dashboards as code, full metric set, trace propagation across Kafka, optional Loki profile | full-flow trace |
