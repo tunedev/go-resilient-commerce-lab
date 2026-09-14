@@ -705,9 +705,10 @@ git commit -m "feat(payment): only the provider's own verdict is definitive"
 type Reconciler struct{ ... }
 
 type ReconcilerOptions struct {
-	Interval  time.Duration
-	AgeCap    time.Duration
-	BatchSize int
+	Interval             time.Duration
+	AgeCap               time.Duration
+	BatchSize            int
+	StaleProcessingAfter time.Duration
 }
 
 // NewReconciler takes a ChargeQuerier, not a Charger. The reconciler asks what
@@ -716,6 +717,23 @@ func NewReconciler(store PaymentStore, querier ChargeQuerier, logger *slog.Logge
 func (r *Reconciler) Run(ctx context.Context) error
 func (r *Reconciler) ReconcileOnce(ctx context.Context) (int, error)
 ```
+
+**Strand nothing in `processing`.** `Charge.Execute` can attempt a charge and then fail to `Settle` — a crash, a database blip, a cancelled context. The money may well have moved, and the row stays `processing`. That is precisely the state this epic exists to handle, and nothing would ever look at it: `ClaimReconcilable` takes `unknown` rows, and the `AgeCap` path to `manual_review` is only reachable through that claim. A payment could sit in `processing` forever, never reconciled, never escalated, never seen.
+
+So the reconciler's pass begins by promoting stranded rows:
+
+```go
+// PromoteStaleProcessing moves payments left in processing for longer than
+// olderThan to unknown, appending one PaymentUnknown event each. A charge was
+// attempted and the outcome was never recorded, which is what unknown means.
+PromoteStaleProcessing(ctx context.Context, olderThan time.Duration, limit int, buildEvent func(domain.Payment) (outbox.Event, error)) (int, error)
+```
+
+It uses the `processing -> unknown` edge the transition table already allows, so the domain needs no change, and the existing claim then handles those rows exactly like any other unknown. `StaleProcessingAfter` is wired in Task 10 from `cfg.ProviderTimeout * 2` — long enough that a charge still in flight is never promoted, short enough that a stranded row is picked up on the next pass. It is derived rather than a new environment variable, because it is not an independent knob: it only means "longer than a charge could possibly still be running".
+
+Test it: insert a `processing` payment with `updated_at` well in the past, run one pass, and assert it ends `unknown` with one `PaymentUnknown` event. Then assert a *fresh* `processing` payment is left alone — a promotion that fires too eagerly would mark live charges unknown and send the reconciler to ask about payments still in flight.
+
+**Event type names are shared with Task 5 now.** `PaymentSucceeded`, `PaymentFailed` and `PaymentUnknown` appear in both `charge.go` and here. Lift them into a `const` block in `app/` and use it from both — this is the second case, which is what earns the constant.
 
 Added to `PaymentStore`:
 
@@ -861,7 +879,7 @@ git commit -m "feat(payment): charge and read endpoints"
 
 **Require `PROVIDER_BASE_URL` here.** `config.Load` leaves it empty because `Config` is shared with services that have no provider. `main` returns an error naming the variable when it is empty, before building anything — a payment service pointed at nothing must fail at startup, not at the first charge.
 
-**Wire the reconciler.** `app.NewReconciler(store, providerClient, logger, app.ReconcilerOptions{Interval: cfg.ReconcileInterval, AgeCap: cfg.ReconcileAgeCap, BatchSize: 50})` and `group.Go(func() error { return reconciler.Run(groupCtx) })`. A reconciler that is constructed but never started compiles, passes every test, and means unknown payments stay unknown forever.
+**Wire the reconciler.** `app.NewReconciler(store, providerClient, logger, app.ReconcilerOptions{Interval: cfg.ReconcileInterval, AgeCap: cfg.ReconcileAgeCap, BatchSize: 50, StaleProcessingAfter: 2 * cfg.ProviderTimeout})` and `group.Go(func() error { return reconciler.Run(groupCtx) })`. A reconciler that is constructed but never started compiles, passes every test, and means unknown payments stay unknown forever.
 
 `/healthz`, `/readyz` and `/metrics` as in the other services — `/metrics` via `mux.Handle`, not `httpx.Route`.
 
