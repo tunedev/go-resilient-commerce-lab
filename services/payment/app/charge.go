@@ -47,17 +47,22 @@ func NewCharge(store PaymentStore, charger Charger, newID func() string) *Charge
 // to the money does not become a failure on this code's say-so, so this
 // method returns no error for an unknown outcome: it is a recorded result,
 // not a failed call.
-func (uc *Charge) Execute(ctx context.Context, cmd ChargeCommand) (domain.Payment, error) {
+//
+// The bool reports whether this call created the payment: true only for the
+// path that ran Create and then settled, false on both replay paths - the
+// early ByKey hit and the ErrDuplicateKey recovery - and on every error
+// return. The HTTP adapter answers 201 or 200 from it.
+func (uc *Charge) Execute(ctx context.Context, cmd ChargeCommand) (domain.Payment, bool, error) {
 	if err := domain.Validate(cmd.OrderID, cmd.Currency, cmd.PaymentMethodID, cmd.IdempotencyKey, cmd.AmountMinor); err != nil {
-		return domain.Payment{}, err
+		return domain.Payment{}, false, err
 	}
 
 	existing, err := uc.store.ByKey(ctx, cmd.IdempotencyKey)
 	switch {
 	case err == nil:
-		return existing, nil
+		return existing, false, nil
 	case !errors.Is(err, domain.ErrPaymentNotFound):
-		return domain.Payment{}, err
+		return domain.Payment{}, false, err
 	}
 
 	payment := domain.Payment{
@@ -72,9 +77,10 @@ func (uc *Charge) Execute(ctx context.Context, cmd ChargeCommand) (domain.Paymen
 	switch err := uc.store.Create(ctx, payment); {
 	case err == nil:
 	case errors.Is(err, ErrDuplicateKey):
-		return uc.store.ByKey(ctx, cmd.IdempotencyKey)
+		winner, err := uc.store.ByKey(ctx, cmd.IdempotencyKey)
+		return winner, false, err
 	default:
-		return domain.Payment{}, err
+		return domain.Payment{}, false, err
 	}
 
 	result, chargeErr := uc.charger.Charge(ctx, ChargeInput{
@@ -91,10 +97,14 @@ func (uc *Charge) Execute(ctx context.Context, cmd ChargeCommand) (domain.Paymen
 		OrderID:   payment.OrderID,
 	})
 	if err != nil {
-		return domain.Payment{}, err
+		return domain.Payment{}, false, err
 	}
 
-	return uc.store.Settle(ctx, payment.ID, next, result.Reference, []outbox.Event{event})
+	settled, err := uc.store.Settle(ctx, payment.ID, next, result.Reference, []outbox.Event{event})
+	if err != nil {
+		return domain.Payment{}, false, err
+	}
+	return settled, true, nil
 }
 
 // outcome maps a provider answer to the payment's next status and the event

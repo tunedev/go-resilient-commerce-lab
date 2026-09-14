@@ -96,7 +96,7 @@ func TestChargeSucceedsOnADefinitiveSuccess(t *testing.T) {
 	store := &fakeStore{settleResult: domain.Payment{ID: "pay_test", Status: domain.StatusSucceeded}}
 	charger := &fakeCharger{result: app.ChargeResult{Reference: "ref_1", Definitive: true, Succeeded: true}}
 
-	p, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	p, _, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestChargeFailsOnADefinitiveDecline(t *testing.T) {
 	store := &fakeStore{settleResult: domain.Payment{ID: "pay_test", Status: domain.StatusFailed}}
 	charger := &fakeCharger{result: app.ChargeResult{Reference: "ref_1", Definitive: true, Succeeded: false}}
 
-	p, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	p, _, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestChargeIsUnknownWhenTheProviderErrors(t *testing.T) {
 	store := &fakeStore{settleResult: domain.Payment{ID: "pay_test", Status: domain.StatusUnknown}}
 	charger := &fakeCharger{err: context.DeadlineExceeded}
 
-	p, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	p, _, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
 	if err != nil {
 		t.Fatalf("Execute returned an error for an unknown outcome: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestChargeIsUnknownWhenTheAnswerIsNotDefinitive(t *testing.T) {
 	store := &fakeStore{settleResult: domain.Payment{ID: "pay_test", Status: domain.StatusUnknown}}
 	charger := &fakeCharger{result: app.ChargeResult{Definitive: false}}
 
-	p, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	p, _, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestChargeReplaysAKnownKey(t *testing.T) {
 	store := &fakeStore{byKeyResults: []byKeyResult{{payment: existing}}}
 	charger := &fakeCharger{}
 
-	p, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	p, _, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestChargeRecoversFromADuplicateKeyRace(t *testing.T) {
 	}
 	charger := &fakeCharger{}
 
-	p, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	p, _, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestChargeSurfacesALookupFailure(t *testing.T) {
 	store := &fakeStore{byKeyResults: []byKeyResult{{err: lookupErr}}}
 	charger := &fakeCharger{}
 
-	_, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	_, _, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
 	if !errors.Is(err, lookupErr) {
 		t.Fatalf("err = %v, want the lookup error", err)
 	}
@@ -267,7 +267,7 @@ func TestChargeRejectsInvalidCommands(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeStore{}
 			charger := &fakeCharger{}
-			_, err := newCharge(store, charger).Execute(context.Background(), tc.cmd)
+			_, _, err := newCharge(store, charger).Execute(context.Background(), tc.cmd)
 			if !errors.Is(err, tc.want) {
 				t.Errorf("err = %v, want %v", err, tc.want)
 			}
@@ -278,5 +278,55 @@ func TestChargeRejectsInvalidCommands(t *testing.T) {
 				t.Error("the charger was called for an invalid command")
 			}
 		})
+	}
+}
+
+func TestChargeReportsCreatedTrueForAFreshCharge(t *testing.T) {
+	store := &fakeStore{settleResult: domain.Payment{ID: "pay_test", Status: domain.StatusSucceeded}}
+	charger := &fakeCharger{result: app.ChargeResult{Reference: "ref_1", Definitive: true, Succeeded: true}}
+
+	_, created, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+
+	if !created {
+		t.Error("created = false, want true: this call ran Create and settled the payment")
+	}
+}
+
+func TestChargeReportsCreatedFalseForAReplayedKey(t *testing.T) {
+	existing := domain.Payment{ID: "pay_existing", Status: domain.StatusSucceeded}
+	store := &fakeStore{byKeyResults: []byKeyResult{{payment: existing}}}
+	charger := &fakeCharger{}
+
+	_, created, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+
+	if created {
+		t.Error("created = true, want false: the early ByKey hit read back an existing payment")
+	}
+}
+
+func TestChargeReportsCreatedFalseForADuplicateKeyRecovery(t *testing.T) {
+	winner := domain.Payment{ID: "pay_winner", Status: domain.StatusProcessing}
+	store := &fakeStore{
+		byKeyResults: []byKeyResult{
+			{err: domain.ErrPaymentNotFound},
+			{payment: winner},
+		},
+		createErr: app.ErrDuplicateKey,
+	}
+	charger := &fakeCharger{}
+
+	_, created, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+
+	if created {
+		t.Error("created = true, want false: a concurrent request won, this call only read the winner back")
 	}
 }
