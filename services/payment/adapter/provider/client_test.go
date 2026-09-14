@@ -201,28 +201,41 @@ func TestChargeByKeyReturnsNotFoundWhenNothingLanded(t *testing.T) {
 	}
 }
 
-// TestChargeByKeyFindsAKeyContainingASlash catches a client that interpolates
+// TestChargeByKeyFindsAKeyNeedingEscaping catches a client that interpolates
 // the key into the URL path raw instead of escaping it: Charge sends the key
 // in a JSON body, so a key such as "ord_1/attempt_1" reaches the provider
-// intact, but the same key spliced unescaped into ChargeByKey's path splits
-// into two segments and never matches the route the charge was recorded
-// under, so the provider answers 404 for a charge that landed.
-func TestChargeByKeyFindsAKeyContainingASlash(t *testing.T) {
-	server, _ := newServer(t)
-	client := provider.NewClient(server.URL, time.Second)
-	key := "ord_1/attempt_1"
-
-	_, err := client.Charge(context.Background(), chargeInput(key, "pm_ok"))
-	if err != nil {
-		t.Fatalf("Charge: %v", err)
+// intact, but the same key spliced unescaped into ChargeByKey's path never
+// matches the route the charge was recorded under, so the provider answers
+// 404 for a charge that landed and the payment settles failed.
+func TestChargeByKeyFindsAKeyNeedingEscaping(t *testing.T) {
+	keys := []string{
+		"ord_1/attempt_1",
+		"ord_1#attempt_1",
+		"ord_1?attempt_1",
+		"ord_1%attempt_1",
+		"ord_1 attempt_1",
+		"ord_1%2Fattempt_1",
+		"ord/../etc",
+		"plain",
 	}
 
-	res, err := client.ChargeByKey(context.Background(), key)
-	if err != nil {
-		t.Fatalf("ChargeByKey: %v", err)
-	}
-	if !res.Definitive || !res.Succeeded {
-		t.Errorf("res = %+v, want Definitive true, Succeeded true", res)
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			server, _ := newServer(t)
+			client := provider.NewClient(server.URL, time.Second)
+
+			if _, err := client.Charge(context.Background(), chargeInput(key, "pm_ok")); err != nil {
+				t.Fatalf("Charge: %v", err)
+			}
+
+			res, err := client.ChargeByKey(context.Background(), key)
+			if err != nil {
+				t.Fatalf("ChargeByKey: %v", err)
+			}
+			if !res.Definitive || !res.Succeeded {
+				t.Errorf("res = %+v, want Definitive true, Succeeded true", res)
+			}
+		})
 	}
 }
 
