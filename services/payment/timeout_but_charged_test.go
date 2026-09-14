@@ -150,8 +150,12 @@ func TestATimeoutThatChargedAndATimeoutThatDidNotEndOppositely(t *testing.T) {
 	}
 
 	// Step 5: reconcile once.
-	if _, err := reconciler.ReconcileOnce(ctx); err != nil {
+	settled, err := reconciler.ReconcileOnce(ctx)
+	if err != nil {
 		t.Fatalf("ReconcileOnce: %v", err)
+	}
+	if settled != 2 {
+		t.Fatalf("ReconcileOnce settled %d payments, want 2: both unknown payments must be claimed", settled)
 	}
 
 	// Step 6: reconciliation, and only reconciliation, tells the two apart.
@@ -172,6 +176,10 @@ func TestATimeoutThatChargedAndATimeoutThatDidNotEndOppositely(t *testing.T) {
 	}
 	if gotUncharged.Status != domain.StatusFailed {
 		t.Errorf("uncharged.Status after reconcile = %q, want failed", gotUncharged.Status)
+	}
+	if gotUncharged.ProviderReference != "" {
+		t.Errorf("uncharged.ProviderReference after reconcile = %q, want empty: the provider holds no charge under this key",
+			gotUncharged.ProviderReference)
 	}
 
 	// Step 7: the reconciler asked, it never paid.
