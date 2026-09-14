@@ -370,11 +370,11 @@ type Provider struct {
 | `pm_ok` | yes, before responding | `200 {"charge_id":..., "status":"succeeded"}` |
 | `pm_decline` | no | `200 {"charge_id":..., "status":"declined"}` |
 | `pm_timeout_charged` | **yes, before sleeping** | sleeps `HangFor`, then `200 succeeded` |
-| `pm_timeout_uncharged` | **no** | sleeps `HangFor`, then `200 succeeded` |
+| `pm_timeout_uncharged` | **no** | sleeps `HangFor`, then `503` |
 | `pm_down` | no | `503` |
 | `pm_slow_3s` | yes, before sleeping | sleeps `SlowFor`, then `200 succeeded` |
 
-The ordering inside `pm_timeout_charged` is the entire point of the epic and must be exactly this: record the charge, *then* sleep. The caller's timeout fires while a real charge exists. `pm_timeout_uncharged` is byte-identical from the caller's side and leaves nothing behind.
+The ordering inside `pm_timeout_charged` is the entire point of the epic and must be exactly this: record the charge, *then* sleep. The caller's timeout fires while a real charge exists. `pm_timeout_uncharged` is indistinguishable from the caller's side — the client times out long before either mode answers — and leaves nothing behind. It ends in a `503` rather than a success so the mock never contradicts itself: a provider that reported success while holding no charge would undermine the one claim this epic rests on, that the provider is the only source of truth.
 
 Both timeout modes must honour request-context cancellation while sleeping — when the client gives up, the handler should stop rather than hold a goroutine for the full `HangFor`. Select on `ctx.Done()` and the timer. **The charge, once recorded, stays recorded**: cancellation must not undo it, because a real provider that has taken money does not give it back when the caller hangs up.
 
