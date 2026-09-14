@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/tunedev/go-resilient-commerce-lab/services/payment/app"
@@ -86,7 +87,7 @@ func (c *Client) Charge(ctx context.Context, in app.ChargeInput) (app.ChargeResu
 // body, a different status, a timeout or a transport error - is an error the
 // caller cannot tell apart from "still do not know".
 func (c *Client) ChargeByKey(ctx context.Context, key string) (app.ChargeResult, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/charges/"+key, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/charges/"+url.PathEscape(key), nil)
 	if err != nil {
 		return app.ChargeResult{}, fmt.Errorf("payment provider: build charge query: %w", err)
 	}
