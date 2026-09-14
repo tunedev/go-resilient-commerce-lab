@@ -11,6 +11,7 @@ import (
 
 func TestLoadAppliesDefaults(t *testing.T) {
 	t.Setenv("DATABASE_DSN", "postgres://localhost/orders")
+	t.Setenv("PROVIDER_BASE_URL", "http://provider.local")
 
 	cfg, err := config.Load("order")
 	if err != nil {
@@ -41,10 +42,23 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.ReservationSweepInterval != 30*time.Second {
 		t.Errorf("ReservationSweepInterval = %v, want %v", cfg.ReservationSweepInterval, 30*time.Second)
 	}
+	if cfg.ProviderBaseURL != "http://provider.local" {
+		t.Errorf("ProviderBaseURL = %q, want %q", cfg.ProviderBaseURL, "http://provider.local")
+	}
+	if cfg.ProviderTimeout != 5*time.Second {
+		t.Errorf("ProviderTimeout = %v, want %v", cfg.ProviderTimeout, 5*time.Second)
+	}
+	if cfg.ReconcileInterval != 10*time.Second {
+		t.Errorf("ReconcileInterval = %v, want %v", cfg.ReconcileInterval, 10*time.Second)
+	}
+	if cfg.ReconcileAgeCap != 5*time.Minute {
+		t.Errorf("ReconcileAgeCap = %v, want %v", cfg.ReconcileAgeCap, 5*time.Minute)
+	}
 }
 
 func TestLoadFailsWithoutRequiredValue(t *testing.T) {
 	t.Setenv("DATABASE_DSN", "")
+	t.Setenv("PROVIDER_BASE_URL", "http://provider.local")
 
 	_, err := config.Load("order")
 	if err == nil {
@@ -55,13 +69,30 @@ func TestLoadFailsWithoutRequiredValue(t *testing.T) {
 	}
 }
 
+func TestLoadFailsWithoutProviderBaseURL(t *testing.T) {
+	t.Setenv("DATABASE_DSN", "postgres://localhost/orders")
+	t.Setenv("PROVIDER_BASE_URL", "")
+
+	_, err := config.Load("order")
+	if err == nil {
+		t.Fatal("Load succeeded without PROVIDER_BASE_URL, want error")
+	}
+	if !strings.Contains(err.Error(), "PROVIDER_BASE_URL") {
+		t.Errorf("error %q does not name the missing variable", err)
+	}
+}
+
 func TestLoadReadsOverrides(t *testing.T) {
 	t.Setenv("DATABASE_DSN", "postgres://localhost/orders")
+	t.Setenv("PROVIDER_BASE_URL", "http://provider.local")
 	t.Setenv("HTTP_ADDR", ":9999")
 	t.Setenv("LOG_LEVEL", "debug")
 	t.Setenv("OUTBOX_POLL_INTERVAL", "250ms")
 	t.Setenv("RESERVATION_TTL", "5m")
 	t.Setenv("RESERVATION_SWEEP_INTERVAL", "10s")
+	t.Setenv("PROVIDER_TIMEOUT", "2s")
+	t.Setenv("RECONCILE_INTERVAL", "20s")
+	t.Setenv("RECONCILE_AGE_CAP", "1h")
 
 	cfg, err := config.Load("order")
 	if err != nil {
@@ -83,10 +114,20 @@ func TestLoadReadsOverrides(t *testing.T) {
 	if cfg.ReservationSweepInterval != 10*time.Second {
 		t.Errorf("ReservationSweepInterval = %v, want %v", cfg.ReservationSweepInterval, 10*time.Second)
 	}
+	if cfg.ProviderTimeout != 2*time.Second {
+		t.Errorf("ProviderTimeout = %v, want %v", cfg.ProviderTimeout, 2*time.Second)
+	}
+	if cfg.ReconcileInterval != 20*time.Second {
+		t.Errorf("ReconcileInterval = %v, want %v", cfg.ReconcileInterval, 20*time.Second)
+	}
+	if cfg.ReconcileAgeCap != time.Hour {
+		t.Errorf("ReconcileAgeCap = %v, want %v", cfg.ReconcileAgeCap, time.Hour)
+	}
 }
 
 func TestLoadRejectsMalformedDuration(t *testing.T) {
 	t.Setenv("DATABASE_DSN", "postgres://localhost/orders")
+	t.Setenv("PROVIDER_BASE_URL", "http://provider.local")
 	t.Setenv("OUTBOX_POLL_INTERVAL", "soon")
 
 	if _, err := config.Load("order"); err == nil {
@@ -96,6 +137,7 @@ func TestLoadRejectsMalformedDuration(t *testing.T) {
 
 func TestLoadRejectsUnknownLogLevel(t *testing.T) {
 	t.Setenv("DATABASE_DSN", "postgres://localhost/orders")
+	t.Setenv("PROVIDER_BASE_URL", "http://provider.local")
 	t.Setenv("LOG_LEVEL", "chatty")
 
 	if _, err := config.Load("order"); err == nil {

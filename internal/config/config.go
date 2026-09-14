@@ -20,6 +20,10 @@ type Config struct {
 	ShutdownTimeout          time.Duration
 	ReservationTTL           time.Duration
 	ReservationSweepInterval time.Duration
+	ProviderBaseURL          string
+	ProviderTimeout          time.Duration
+	ReconcileInterval        time.Duration
+	ReconcileAgeCap          time.Duration
 }
 
 // Load reads configuration for the named service. It returns an error naming
@@ -28,6 +32,11 @@ func Load(serviceName string) (Config, error) {
 	dsn, ok := os.LookupEnv("DATABASE_DSN")
 	if !ok || dsn == "" {
 		return Config{}, fmt.Errorf("config: DATABASE_DSN is required")
+	}
+
+	providerBaseURL, ok := os.LookupEnv("PROVIDER_BASE_URL")
+	if !ok || providerBaseURL == "" {
+		return Config{}, fmt.Errorf("config: PROVIDER_BASE_URL is required")
 	}
 
 	level, err := parseLevel(env("LOG_LEVEL", "info"))
@@ -55,6 +64,21 @@ func Load(serviceName string) (Config, error) {
 		return Config{}, err
 	}
 
+	providerTimeout, err := parseDuration("PROVIDER_TIMEOUT", 5*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+
+	reconcileInterval, err := parseDuration("RECONCILE_INTERVAL", 10*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+
+	reconcileAgeCap, err := parseDuration("RECONCILE_AGE_CAP", 5*time.Minute)
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		ServiceName:              serviceName,
 		HTTPAddr:                 env("HTTP_ADDR", ":8080"),
@@ -65,6 +89,10 @@ func Load(serviceName string) (Config, error) {
 		ShutdownTimeout:          shutdownTimeout,
 		ReservationTTL:           reservationTTL,
 		ReservationSweepInterval: reservationSweepInterval,
+		ProviderBaseURL:          providerBaseURL,
+		ProviderTimeout:          providerTimeout,
+		ReconcileInterval:        reconcileInterval,
+		ReconcileAgeCap:          reconcileAgeCap,
 	}, nil
 }
 
