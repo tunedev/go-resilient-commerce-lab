@@ -837,7 +837,7 @@ Error mapping, exhaustive over `services/payment/domain/errors.go`:
 
 | Sentinel | Status | Code |
 |---|---|---|
-| the six validation sentinels | 400 | `invalid_request` |
+| every validation sentinel in `domain/errors.go` | 400 | `invalid_request` |
 | `ErrPaymentNotFound` | 404 | `payment_not_found` |
 | `ErrIllegalTransition` | 409 | `illegal_transition` |
 | anything else | 500 | `internal_error`, body never echoes the error |
