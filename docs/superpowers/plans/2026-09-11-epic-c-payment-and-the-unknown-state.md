@@ -744,11 +744,13 @@ Added to `PaymentStore`:
 // unpolled first: rows in unknown, and rows left in reconciling by a pass that
 // did not finish. Claiming moves unknown to reconciling and renews the lease on
 // a row already there, so a worker killed between claiming and settling does
-// not strand the payment. Claimed rows are locked for the transaction with
+// not strand the payment. The lease is updated_at, which is NOT NULL and
+// stamped by every writer; last_polled_at is nullable and would make a row
+// that was never polled permanently invisible to this query. Claimed rows are locked for the transaction with
 // FOR UPDATE SKIP LOCKED so a second worker takes different rows rather than
 // queueing; the status guard in the UPDATE is what makes a double claim
 // harmless.
-ClaimReconcilable(ctx context.Context, staleAfter, ageCap time.Duration, limit int) ([]domain.Payment, error)
+ClaimReconcilable(ctx context.Context, staleAfter time.Duration, limit int) ([]domain.Payment, error)
 ```
 
 `ReconcileOnce` is exported so tests drive one pass deterministically instead of sleeping on a ticker. `Run` is the ticker loop and matches `services/inventory/app/sweeper.go` exactly — same shutdown shape, same error handling, same logging. Read it and follow it. A batch that fails is logged and retried next tick; it does not kill the loop.
