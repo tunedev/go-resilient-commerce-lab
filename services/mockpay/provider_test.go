@@ -71,9 +71,9 @@ func closeBody(t *testing.T, resp *http.Response) {
 	}
 }
 
-// TestChargeOKRecordsAndSucceeds would pass if pm_ok returned a status other
-// than succeeded, or if the charge it recorded were not later readable
-// through GET /charges/{key}.
+// TestChargeOKRecordsAndSucceeds catches pm_ok returning a status other than
+// succeeded, or a charge it recorded that is not later readable through
+// GET /charges/{key}.
 func TestChargeOKRecordsAndSucceeds(t *testing.T) {
 	server, _ := newServer(t)
 
@@ -107,7 +107,7 @@ func TestChargeOKRecordsAndSucceeds(t *testing.T) {
 	}
 }
 
-// TestDeclineRecordsNothing would pass if a decline still left a charge
+// TestDeclineRecordsNothing catches a decline that still leaves a charge
 // behind for the reconciler to find.
 func TestDeclineRecordsNothing(t *testing.T) {
 	server, _ := newServer(t)
@@ -137,8 +137,8 @@ func TestDeclineRecordsNothing(t *testing.T) {
 
 // TestTimeoutChargedRecordsBeforeHanging is the epic's central fixture: the
 // client gives up long before the handler responds, yet the charge already
-// exists because recording happens before the sleep. It would pass if the
-// handler slept first and recorded second, because then the charge would not
+// exists because recording happens before the sleep. It catches a handler
+// that sleeps first and records second, because then the charge would not
 // exist yet when the client's timeout fires.
 func TestTimeoutChargedRecordsBeforeHanging(t *testing.T) {
 	server, provider := newServer(t)
@@ -165,8 +165,8 @@ func TestTimeoutChargedRecordsBeforeHanging(t *testing.T) {
 	}
 }
 
-// TestTimeoutUnchargedRecordsNothing would pass if pm_timeout_uncharged left
-// a charge behind despite the client never seeing a response.
+// TestTimeoutUnchargedRecordsNothing catches pm_timeout_uncharged leaving a
+// charge behind despite the client never seeing a response.
 func TestTimeoutUnchargedRecordsNothing(t *testing.T) {
 	server, provider := newServer(t)
 	provider.HangFor = 2 * time.Second
@@ -190,8 +190,8 @@ func TestTimeoutUnchargedRecordsNothing(t *testing.T) {
 
 // TestTimeoutUnchargedRespondsWithProviderUnavailable observes the response
 // pm_timeout_uncharged actually sends once HangFor elapses, rather than only
-// inferring its behaviour from the absence of a recorded charge. It would
-// pass if that branch answered 200 succeeded while still recording nothing,
+// inferring its behaviour from the absence of a recorded charge. It catches
+// that branch answering 200 succeeded while still recording nothing,
 // which is exactly the self-contradiction this mode exists to rule out.
 func TestTimeoutUnchargedRespondsWithProviderUnavailable(t *testing.T) {
 	server, provider := newServer(t)
@@ -220,7 +220,7 @@ func TestTimeoutUnchargedRespondsWithProviderUnavailable(t *testing.T) {
 	}
 }
 
-// TestDownReturns503 would pass if pm_down returned a success or recorded a
+// TestDownReturns503 catches pm_down returning a success or recording a
 // charge instead of failing immediately.
 func TestDownReturns503(t *testing.T) {
 	server, _ := newServer(t)
@@ -235,8 +235,8 @@ func TestDownReturns503(t *testing.T) {
 	}
 }
 
-// TestSlowSucceedsAfterSlowFor would pass if pm_slow_3s failed to record or
-// to eventually succeed once SlowFor elapses.
+// TestSlowSucceedsAfterSlowFor catches pm_slow_3s failing to record, or
+// failing to eventually succeed once SlowFor elapses.
 func TestSlowSucceedsAfterSlowFor(t *testing.T) {
 	server, provider := newServer(t)
 	provider.SlowFor = 50 * time.Millisecond
@@ -255,8 +255,8 @@ func TestSlowSucceedsAfterSlowFor(t *testing.T) {
 	}
 }
 
-// TestUnknownPaymentMethodIsRejected would pass if an unrecognised
-// payment_method_id were accepted instead of rejected.
+// TestUnknownPaymentMethodIsRejected catches an unrecognised
+// payment_method_id accepted instead of rejected.
 func TestUnknownPaymentMethodIsRejected(t *testing.T) {
 	server, _ := newServer(t)
 
@@ -270,9 +270,9 @@ func TestUnknownPaymentMethodIsRejected(t *testing.T) {
 	}
 }
 
-// TestChargingTwiceUnderOneKeyRecordsOneCharge would pass if a repeat POST
-// under one idempotency key minted a second charge_id, or if admin stats
-// failed to count both attempts.
+// TestChargingTwiceUnderOneKeyRecordsOneCharge catches a repeat POST under
+// one idempotency key minting a second charge_id, or admin stats failing to
+// count both attempts.
 func TestChargingTwiceUnderOneKeyRecordsOneCharge(t *testing.T) {
 	server, _ := newServer(t)
 
@@ -310,9 +310,9 @@ func TestChargingTwiceUnderOneKeyRecordsOneCharge(t *testing.T) {
 	}
 }
 
-// TestCancellingAHangingChargeKeepsTheCharge would pass if cancelling the
-// request context while pm_timeout_charged is sleeping rolled back the
-// charge that was already recorded.
+// TestCancellingAHangingChargeKeepsTheCharge catches a charge that gets
+// rolled back when the request context is cancelled while pm_timeout_charged
+// is sleeping.
 func TestCancellingAHangingChargeKeepsTheCharge(t *testing.T) {
 	server, provider := newServer(t)
 	provider.HangFor = 2 * time.Second

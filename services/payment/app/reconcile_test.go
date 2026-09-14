@@ -172,9 +172,9 @@ func waitFor(t *testing.T, cond func() bool) {
 	t.Fatal("condition not met before deadline")
 }
 
-// TestPromoteStaleProcessingPromotesAStaleRow would pass if
-// PromoteStaleProcessing left a row stranded in processing untouched instead
-// of moving it to unknown, or skipped writing the PaymentUnknown event.
+// TestPromoteStaleProcessingPromotesAStaleRow catches a PromoteStaleProcessing
+// that leaves a row stranded in processing untouched instead of moving it to
+// unknown, or that skips writing the PaymentUnknown event.
 func TestPromoteStaleProcessingPromotesAStaleRow(t *testing.T) {
 	ctx, pool, store := newReconcileStore(t)
 	seedProcessingPayment(t, ctx, pool, "pay_stale", "key_stale", time.Now().Add(-time.Hour))
@@ -192,10 +192,10 @@ func TestPromoteStaleProcessingPromotesAStaleRow(t *testing.T) {
 	assertOutboxCount(t, ctx, pool, "pay_stale", "PaymentUnknown", 1)
 }
 
-// TestPromoteStaleProcessingLeavesAFreshRowAlone would pass if the olderThan
-// comparison fired for a row updated moments ago, which would mark a payment
-// still in flight as unknown and send the reconciler to ask about it too
-// early.
+// TestPromoteStaleProcessingLeavesAFreshRowAlone catches an olderThan
+// comparison that fires for a row updated moments ago, which would mark a
+// payment still in flight as unknown and send the reconciler to ask about it
+// too early.
 func TestPromoteStaleProcessingLeavesAFreshRowAlone(t *testing.T) {
 	ctx, pool, store := newReconcileStore(t)
 	seedProcessingPayment(t, ctx, pool, "pay_fresh", "key_fresh", time.Now())
@@ -215,9 +215,9 @@ func TestPromoteStaleProcessingLeavesAFreshRowAlone(t *testing.T) {
 // TestReconcileResolvesAStaleProcessingPaymentWithinOnePass proves promotion
 // and claiming compose within a single ReconcileOnce call: a row stranded in
 // processing is promoted to unknown, claimed into reconciling and settled, all
-// in one pass. It would pass if ReconcileOnce never wired PromoteStaleProcessing
-// into its pass at all, since nothing else would move the row out of
-// processing for the claim to ever see it.
+// in one pass. It catches a ReconcileOnce that never wires
+// PromoteStaleProcessing into its pass at all, since nothing else would move
+// the row out of processing for the claim to ever see it.
 func TestReconcileResolvesAStaleProcessingPaymentWithinOnePass(t *testing.T) {
 	ctx, pool, store := newReconcileStore(t)
 	server := newMockPayServer(t, 0)
@@ -245,8 +245,8 @@ func TestReconcileResolvesAStaleProcessingPaymentWithinOnePass(t *testing.T) {
 // payment claimed into reconciling and never settled - a crash, a cancelled
 // context, a failed Settle - would strand there forever if ClaimReconcilable
 // only ever selected unknown rows, since nothing else reads a reconciling row
-// back. It would pass only once the claim's candidate predicate also admits
-// a reconciling row whose last_polled_at is older than StaleProcessingAfter.
+// back. It catches a claim whose candidate predicate does not also admit a
+// reconciling row whose updated_at is older than StaleProcessingAfter.
 func TestReconcileRecoversAStaleReconcilingPayment(t *testing.T) {
 	ctx, pool, store := newReconcileStore(t)
 	server := newMockPayServer(t, 0)
@@ -334,8 +334,8 @@ func TestReconcileClaimsAStaleReconcilingRowOverAFloodOfFreshUnknownRows(t *test
 	}
 }
 
-// TestReconcileDrivesAChargedTimeoutToSucceeded would pass if the reconciler
-// failed to find the charge the provider recorded before the client's
+// TestReconcileDrivesAChargedTimeoutToSucceeded catches a reconciler that
+// fails to find the charge the provider recorded before the client's
 // timeout fired, leaving a landed charge stuck unknown.
 func TestReconcileDrivesAChargedTimeoutToSucceeded(t *testing.T) {
 	ctx, pool, store := newReconcileStore(t)
@@ -368,9 +368,9 @@ func TestReconcileDrivesAChargedTimeoutToSucceeded(t *testing.T) {
 }
 
 // TestReconcileDrivesAnUnchargedTimeoutToFailed is the twin of the test
-// above. It would pass if ErrChargeNotFound were mapped to anything other
-// than failed, which is the exact bug that would make the reconciler unable
-// to tell "definitely never charged" apart from "still do not know".
+// above. It catches ErrChargeNotFound mapped to anything other than failed,
+// which is the exact bug that would make the reconciler unable to tell
+// "definitely never charged" apart from "still do not know".
 func TestReconcileDrivesAnUnchargedTimeoutToFailed(t *testing.T) {
 	ctx, pool, store := newReconcileStore(t)
 	server := newMockPayServer(t, 2*time.Second)
@@ -401,9 +401,9 @@ func TestReconcileDrivesAnUnchargedTimeoutToFailed(t *testing.T) {
 	assertOutboxCount(t, ctx, pool, p.ID, "PaymentFailed", 1)
 }
 
-// TestReconcileNeverCharges would pass if the reconciler, or anything it
-// calls, ever issued a second POST /charges for the payment it resolves. It
-// asked and did not pay.
+// TestReconcileNeverCharges catches a reconciler, or anything it calls, that
+// issues a second POST /charges for the payment it resolves. It asks and
+// does not pay.
 func TestReconcileNeverCharges(t *testing.T) {
 	ctx, _, store := newReconcileStore(t)
 	server := newMockPayServer(t, 2*time.Second)
@@ -437,10 +437,10 @@ func TestReconcileNeverCharges(t *testing.T) {
 	}
 }
 
-// TestReconcileLeavesAPaymentUnknownWhenTheProviderIsUnreachable would pass
-// if a transport error from the provider were settled as failed instead of
-// returned to unknown, which would record a payment as definitely not
-// charged on no evidence at all.
+// TestReconcileLeavesAPaymentUnknownWhenTheProviderIsUnreachable catches a
+// transport error from the provider settled as failed instead of returned to
+// unknown, which would record a payment as definitely not charged on no
+// evidence at all.
 func TestReconcileLeavesAPaymentUnknownWhenTheProviderIsUnreachable(t *testing.T) {
 	ctx, pool, store := newReconcileStore(t)
 	seedUnknownPayment(t, ctx, pool, "pay_unreachable", "key_unreachable", time.Now())
@@ -466,9 +466,9 @@ func TestReconcileLeavesAPaymentUnknownWhenTheProviderIsUnreachable(t *testing.T
 	}
 }
 
-// TestReconcileMovesAnAgedPaymentToManualReview would pass if a payment older
-// than AgeCap were queried and settled like any other claimed payment,
-// instead of being escalated to a human without asking the provider at all.
+// TestReconcileMovesAnAgedPaymentToManualReview catches a payment older than
+// AgeCap queried and settled like any other claimed payment, instead of
+// being escalated to a human without asking the provider at all.
 func TestReconcileMovesAnAgedPaymentToManualReview(t *testing.T) {
 	ctx, pool, store := newReconcileStore(t)
 	seedUnknownPayment(t, ctx, pool, "pay_aged", "key_aged", time.Now().Add(-time.Hour))

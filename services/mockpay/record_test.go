@@ -10,10 +10,10 @@ import (
 // record directly rather than through HTTP: the race it targets is a window
 // of a few hundred nanoseconds around a single map write, far shorter than
 // an HTTP round trip even on loopback, so driving it through Register and an
-// httptest.Server never manages to hit that window. It would pass if the
-// check for an existing charge and the write that creates one were not under
-// the same lock hold, since two callers released at the same instant could
-// then both see no existing charge and each store their own.
+// httptest.Server never manages to hit that window. It catches a check for
+// an existing charge and the write that creates one that are not under the
+// same lock hold, since two callers released at the same instant could then
+// both see no existing charge and each store their own.
 func TestRecordConcurrentCallsMintExactlyOneChargeID(t *testing.T) {
 	p := New(time.Now)
 	const n = 50

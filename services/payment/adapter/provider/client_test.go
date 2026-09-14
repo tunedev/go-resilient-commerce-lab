@@ -81,9 +81,8 @@ func chargeInput(idempotencyKey, paymentMethodID string) app.ChargeInput {
 	}
 }
 
-// TestChargeReturnsADefinitiveSuccess would pass if pm_ok's 200/succeeded
-// response were mapped to anything other than Definitive true, Succeeded
-// true, error nil.
+// TestChargeReturnsADefinitiveSuccess catches pm_ok's 200/succeeded response
+// mapped to anything other than Definitive true, Succeeded true, error nil.
 func TestChargeReturnsADefinitiveSuccess(t *testing.T) {
 	server, _ := newServer(t)
 	client := provider.NewClient(server.URL, time.Second)
@@ -100,8 +99,8 @@ func TestChargeReturnsADefinitiveSuccess(t *testing.T) {
 	}
 }
 
-// TestChargeReturnsADefinitiveDecline would pass if a decline were treated
-// as a non-answer instead of the definitive negative answer it is.
+// TestChargeReturnsADefinitiveDecline catches a decline treated as a
+// non-answer instead of the definitive negative answer it is.
 func TestChargeReturnsADefinitiveDecline(t *testing.T) {
 	server, _ := newServer(t)
 	client := provider.NewClient(server.URL, time.Second)
@@ -115,10 +114,9 @@ func TestChargeReturnsADefinitiveDecline(t *testing.T) {
 	}
 }
 
-// TestChargeOnATimeoutReturnsAnErrorAndNoDefiniteAnswer would pass if a
-// client timeout were mapped to Definitive true, which is the exact bug this
-// epic exists to prevent: recording a customer as not charged on no
-// evidence.
+// TestChargeOnATimeoutReturnsAnErrorAndNoDefiniteAnswer catches a client
+// timeout mapped to Definitive true, which is the exact bug this epic
+// exists to prevent: recording a customer as not charged on no evidence.
 func TestChargeOnATimeoutReturnsAnErrorAndNoDefiniteAnswer(t *testing.T) {
 	server, p := newServer(t)
 	p.HangFor = 2 * time.Second
@@ -136,8 +134,8 @@ func TestChargeOnATimeoutReturnsAnErrorAndNoDefiniteAnswer(t *testing.T) {
 	}
 }
 
-// TestChargeOnA503ReturnsAnErrorAndNoDefiniteAnswer would pass if a 503 from
-// the provider were treated as a definite answer instead of a non-answer.
+// TestChargeOnA503ReturnsAnErrorAndNoDefiniteAnswer catches a 503 from the
+// provider treated as a definite answer instead of a non-answer.
 func TestChargeOnA503ReturnsAnErrorAndNoDefiniteAnswer(t *testing.T) {
 	server, _ := newServer(t)
 	client := provider.NewClient(server.URL, time.Second)
@@ -159,9 +157,9 @@ func TestChargeOnA503ReturnsAnErrorAndNoDefiniteAnswer(t *testing.T) {
 // turns on: pm_timeout_charged and pm_timeout_uncharged send the payment
 // service an identical timeout, and only ChargeByKey can tell them apart.
 
-// TestChargeByKeyFindsAChargeThatLanded would pass if the query failed to
-// find a charge that the provider recorded before the client's timeout
-// fired, leaving a landed charge misreported as unknown forever.
+// TestChargeByKeyFindsAChargeThatLanded catches a query that fails to find a
+// charge that the provider recorded before the client's timeout fired,
+// leaving a landed charge misreported as unknown forever.
 func TestChargeByKeyFindsAChargeThatLanded(t *testing.T) {
 	server, p := newServer(t)
 	p.HangFor = 2 * time.Second
@@ -182,10 +180,10 @@ func TestChargeByKeyFindsAChargeThatLanded(t *testing.T) {
 	}
 }
 
-// TestChargeByKeyReturnsNotFoundWhenNothingLanded would pass if the query
-// reported anything other than app.ErrChargeNotFound for a key the provider
-// never recorded, which would make the reconciler treat "definitely never
-// charged" the same as "still do not know".
+// TestChargeByKeyReturnsNotFoundWhenNothingLanded catches a query reporting
+// anything other than app.ErrChargeNotFound for a key the provider never
+// recorded, which would make the reconciler treat "definitely never charged"
+// the same as "still do not know".
 func TestChargeByKeyReturnsNotFoundWhenNothingLanded(t *testing.T) {
 	server, p := newServer(t)
 	p.HangFor = 2 * time.Second
@@ -228,8 +226,8 @@ func TestChargeByKeyFindsAKeyContainingASlash(t *testing.T) {
 	}
 }
 
-// TestChargeOnAnUnparseableBodyReturnsAnErrorAndTheZeroResult would pass if
-// a 200 whose body fails to decode returned anything other than the zero
+// TestChargeOnAnUnparseableBodyReturnsAnErrorAndTheZeroResult catches a 200
+// whose body fails to decode returning anything other than the zero
 // ChargeResult - mockpay never sends this, so it is exercised with a fake
 // server instead.
 func TestChargeOnAnUnparseableBodyReturnsAnErrorAndTheZeroResult(t *testing.T) {
@@ -245,10 +243,10 @@ func TestChargeOnAnUnparseableBodyReturnsAnErrorAndTheZeroResult(t *testing.T) {
 	}
 }
 
-// TestChargeOnAnUnrecognizedStatusReturnsAnErrorAndTheZeroResult would pass
-// if a 200 carrying a status the client does not recognise leaked the
-// partially decoded charge_id through Reference instead of returning the
-// zero ChargeResult. That leak is the exact defect app/charge.go:103 cannot
+// TestChargeOnAnUnrecognizedStatusReturnsAnErrorAndTheZeroResult catches a
+// 200 carrying a status the client does not recognise leaking the partially
+// decoded charge_id through Reference instead of returning the zero
+// ChargeResult. That leak is the exact defect app/charge.go:103 cannot
 // tolerate: it reads result.Reference unconditionally when settling.
 func TestChargeOnAnUnrecognizedStatusReturnsAnErrorAndTheZeroResult(t *testing.T) {
 	server := newFakeServer(t)
@@ -266,10 +264,10 @@ func TestChargeOnAnUnrecognizedStatusReturnsAnErrorAndTheZeroResult(t *testing.T
 	}
 }
 
-// TestChargeByKeyOnANon404ErrorStatusReturnsAnErrorAndTheZeroResult would
-// pass if a status other than 200 or 404 were mapped to app.ErrChargeNotFound
-// instead of a plain error, which would make the reconciler treat "the
-// provider is failing" as "definitely never charged".
+// TestChargeByKeyOnANon404ErrorStatusReturnsAnErrorAndTheZeroResult catches a
+// status other than 200 or 404 mapped to app.ErrChargeNotFound instead of a
+// plain error, which would make the reconciler treat "the provider is
+// failing" as "definitely never charged".
 func TestChargeByKeyOnANon404ErrorStatusReturnsAnErrorAndTheZeroResult(t *testing.T) {
 	server := newFakeServer(t)
 	client := provider.NewClient(server.URL, time.Second)
@@ -286,9 +284,9 @@ func TestChargeByKeyOnANon404ErrorStatusReturnsAnErrorAndTheZeroResult(t *testin
 	}
 }
 
-// TestChargeByKeyOnAnUnparseableBodyReturnsAnErrorAndTheZeroResult would
-// pass if a 200 whose body fails to decode returned anything other than the
-// zero ChargeResult.
+// TestChargeByKeyOnAnUnparseableBodyReturnsAnErrorAndTheZeroResult catches a
+// 200 whose body fails to decode returning anything other than the zero
+// ChargeResult.
 func TestChargeByKeyOnAnUnparseableBodyReturnsAnErrorAndTheZeroResult(t *testing.T) {
 	server := newFakeServer(t)
 	client := provider.NewClient(server.URL, time.Second)
