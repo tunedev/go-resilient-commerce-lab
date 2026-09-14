@@ -68,7 +68,7 @@ func (f *fakeStore) ByID(_ context.Context, _ string) (domain.Payment, error) {
 // ClaimReconcilable and PromoteStaleProcessing are exercised by
 // reconcile_test.go, not by the Charge use case tests. Stub implementations
 // only keep fakeStore satisfying app.PaymentStore.
-func (f *fakeStore) ClaimReconcilable(_ context.Context, _, _ time.Duration, _ int) ([]domain.Payment, error) {
+func (f *fakeStore) ClaimReconcilable(_ context.Context, _ time.Duration, _ int) ([]domain.Payment, error) {
 	return nil, nil
 }
 

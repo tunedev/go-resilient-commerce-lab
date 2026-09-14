@@ -72,7 +72,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
-	claimed, err := r.store.ClaimReconcilable(ctx, r.opts.StaleProcessingAfter, r.opts.AgeCap, r.opts.BatchSize)
+	claimed, err := r.store.ClaimReconcilable(ctx, r.opts.StaleProcessingAfter, r.opts.BatchSize)
 	if err != nil {
 		return 0, err
 	}

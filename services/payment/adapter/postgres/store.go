@@ -155,42 +155,40 @@ SELECT id, order_id, provider_reference, idempotency_key, amount_minor, currency
 
 // ClaimReconcilable moves up to limit payments to reconciling and returns
 // them, oldest unpolled first. A payment already unknown is always a
-// candidate; one already reconciling is a candidate too once last_polled_at
+// candidate; one already reconciling is a candidate too once its updated_at
 // is older than staleAfter, having been abandoned by whatever pass claimed it
-// without settling it. Reclaiming a stale reconciling row is a lease renewal,
-// not a transition: unknown -> reconciling is the only status change this
-// makes, and that is the one edge the domain allows out of unknown. A
-// candidate already older than ageCap is claimed the same as any other, but
-// the CASE expressions leave attempt_count and last_polled_at untouched for
-// it: it is about to be escalated without being polled, so recording a poll
-// against it would be false. The candidate select and the update run as one
-// statement: FOR UPDATE SKIP LOCKED in the CTE means a second worker's select
-// skips these rows entirely, and the status guard on the UPDATE is what makes
-// a double claim harmless regardless.
-func (s *Store) ClaimReconcilable(ctx context.Context, staleAfter, ageCap time.Duration, limit int) ([]domain.Payment, error) {
+// without settling it. updated_at, not last_polled_at, is the staleness
+// signal: it is NOT NULL and is stamped unconditionally by this claim, by
+// Settle and by promoteOne, so a row can never sit in reconciling with a
+// timestamp too empty to ever compare stale again - the same signal
+// claimStaleProcessing already uses for processing rows. Reclaiming a stale
+// reconciling row is a lease renewal, not a transition: it stamps
+// attempt_count and last_polled_at unconditionally and leaves status where it
+// is; unknown -> reconciling is the only status change this makes, and that
+// is the one edge the domain allows out of unknown. The candidate select and
+// the update run as one statement: FOR UPDATE SKIP LOCKED in the CTE means a
+// second worker's select skips these rows entirely, and the status guard on
+// the UPDATE is what makes a double claim harmless regardless.
+func (s *Store) ClaimReconcilable(ctx context.Context, staleAfter time.Duration, limit int) ([]domain.Payment, error) {
 	const claim = `
 WITH candidates AS (
     SELECT id FROM payments
      WHERE status = 'unknown'
-        OR (status = 'reconciling' AND last_polled_at <= $2)
+        OR (status = 'reconciling' AND updated_at <= $2)
      ORDER BY last_polled_at NULLS FIRST
      LIMIT $1
      FOR UPDATE SKIP LOCKED
 )
 UPDATE payments
-   SET status = 'reconciling',
-       attempt_count = CASE WHEN created_at <= $3 THEN attempt_count ELSE attempt_count + 1 END,
-       last_polled_at = CASE WHEN created_at <= $3 THEN last_polled_at ELSE now() END,
-       updated_at = now()
+   SET status = 'reconciling', attempt_count = attempt_count + 1,
+       last_polled_at = now(), updated_at = now()
  WHERE id IN (SELECT id FROM candidates) AND status IN ('unknown', 'reconciling')
 RETURNING id, order_id, provider_reference, idempotency_key, amount_minor,
           currency, status, attempt_count, last_polled_at, created_at, updated_at`
 
-	now := time.Now()
-	staleCutoff := now.Add(-staleAfter)
-	ageCutoff := now.Add(-ageCap)
+	staleCutoff := time.Now().Add(-staleAfter)
 
-	rows, err := s.pool.Query(ctx, claim, limit, staleCutoff, ageCutoff)
+	rows, err := s.pool.Query(ctx, claim, limit, staleCutoff)
 	if err != nil {
 		return nil, fmt.Errorf("payment: claim reconcilable: %w", err)
 	}
