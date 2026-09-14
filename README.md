@@ -23,6 +23,9 @@ failure. `docker-down` tears the stack down and removes its volumes.
 While the stack is up:
 
 - order service: http://localhost:8080/healthz
+- inventory service: http://localhost:8081/healthz
+- payment service: http://localhost:8082/healthz
+- mock payment provider: http://localhost:8083/healthz
 - Jaeger UI: http://localhost:16686
 - Prometheus: http://localhost:9090
 - Grafana: http://localhost:3300
@@ -32,10 +35,19 @@ While the stack is up:
 ```mermaid
 flowchart LR
   client[client / labctl] --> order[order-service]
+  client --> inventory[inventory-service]
+  client --> payment[payment-service]
   order --> orders[(orders db)]
+  inventory --> inventorydb[(inventory db)]
+  payment --> payments[(payments db)]
+  payment --> provider[mock-payment-provider]
   order -- OTLP --> collector[otel-collector]
+  inventory -- OTLP --> collector
+  payment -- OTLP --> collector
   collector --> jaeger[Jaeger]
   prometheus[Prometheus] -- scrape /metrics --> order
+  prometheus -- scrape /metrics --> inventory
+  prometheus -- scrape /metrics --> payment
   grafana[Grafana] --> prometheus
   grafana --> jaeger
 ```
@@ -48,7 +60,7 @@ static Mermaid one because GitHub renders it inline.
 - Four separate logical databases, so no cross-service transaction is possible.
 - `internal/` holds no business rules.
 - Every state change commits with its outbox event, in the same transaction.
-- Liveness checks nothing; readiness checks the database pool.
+- Liveness checks nothing; readiness checks whatever the service cannot serve without, which for the mock provider is nothing at all.
 
 ## Make targets
 
