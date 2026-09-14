@@ -153,28 +153,44 @@ SELECT id, order_id, provider_reference, idempotency_key, amount_minor, currency
 	return p, nil
 }
 
-// ClaimReconcilable moves up to limit payments from unknown to reconciling,
-// oldest unpolled first, and returns them. The candidate select and the
-// update run as one statement: FOR UPDATE SKIP LOCKED in the CTE means a
-// second worker's select skips these rows entirely, and the status = 'unknown'
-// guard on the UPDATE is what makes a double claim harmless regardless.
-func (s *Store) ClaimReconcilable(ctx context.Context, limit int) ([]domain.Payment, error) {
+// ClaimReconcilable moves up to limit payments to reconciling and returns
+// them, oldest unpolled first. A payment already unknown is always a
+// candidate; one already reconciling is a candidate too once last_polled_at
+// is older than staleAfter, having been abandoned by whatever pass claimed it
+// without settling it. Reclaiming a stale reconciling row is a lease renewal,
+// not a transition: unknown -> reconciling is the only status change this
+// makes, and that is the one edge the domain allows out of unknown. A
+// candidate already older than ageCap is claimed the same as any other, but
+// the CASE expressions leave attempt_count and last_polled_at untouched for
+// it: it is about to be escalated without being polled, so recording a poll
+// against it would be false. The candidate select and the update run as one
+// statement: FOR UPDATE SKIP LOCKED in the CTE means a second worker's select
+// skips these rows entirely, and the status guard on the UPDATE is what makes
+// a double claim harmless regardless.
+func (s *Store) ClaimReconcilable(ctx context.Context, staleAfter, ageCap time.Duration, limit int) ([]domain.Payment, error) {
 	const claim = `
 WITH candidates AS (
     SELECT id FROM payments
      WHERE status = 'unknown'
+        OR (status = 'reconciling' AND last_polled_at <= $2)
      ORDER BY last_polled_at NULLS FIRST
      LIMIT $1
      FOR UPDATE SKIP LOCKED
 )
 UPDATE payments
-   SET status = 'reconciling', attempt_count = attempt_count + 1,
-       last_polled_at = now(), updated_at = now()
- WHERE id IN (SELECT id FROM candidates) AND status = 'unknown'
+   SET status = 'reconciling',
+       attempt_count = CASE WHEN created_at <= $3 THEN attempt_count ELSE attempt_count + 1 END,
+       last_polled_at = CASE WHEN created_at <= $3 THEN last_polled_at ELSE now() END,
+       updated_at = now()
+ WHERE id IN (SELECT id FROM candidates) AND status IN ('unknown', 'reconciling')
 RETURNING id, order_id, provider_reference, idempotency_key, amount_minor,
           currency, status, attempt_count, last_polled_at, created_at, updated_at`
 
-	rows, err := s.pool.Query(ctx, claim, limit)
+	now := time.Now()
+	staleCutoff := now.Add(-staleAfter)
+	ageCutoff := now.Add(-ageCap)
+
+	rows, err := s.pool.Query(ctx, claim, limit, staleCutoff, ageCutoff)
 	if err != nil {
 		return nil, fmt.Errorf("payment: claim reconcilable: %w", err)
 	}
@@ -227,8 +243,8 @@ SELECT id, order_id, provider_reference, idempotency_key, amount_minor, currency
   FROM payments
  WHERE status = 'processing' AND updated_at <= $1
  ORDER BY updated_at
- FOR UPDATE SKIP LOCKED
- LIMIT $2`
+ LIMIT $2
+ FOR UPDATE SKIP LOCKED`
 
 	cutoff := time.Now().Add(-olderThan)
 	rows, err := tx.Query(ctx, query, cutoff, limit)

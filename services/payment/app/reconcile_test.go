@@ -138,6 +138,19 @@ VALUES ($1, 'order_1', $2, 1000, 'USD', 'processing', $3)`
 	}
 }
 
+// seedReconcilingPayment writes a payment directly at status reconciling
+// with lastPolledAt as its last_polled_at, so the stale-reconciling recovery
+// test can control how abandoned the row looks without waiting.
+func seedReconcilingPayment(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id, key string, lastPolledAt time.Time) {
+	t.Helper()
+	const insert = `
+INSERT INTO payments (id, order_id, idempotency_key, amount_minor, currency, status, attempt_count, last_polled_at)
+VALUES ($1, 'order_1', $2, 1000, 'USD', 'reconciling', 1, $3)`
+	if _, err := pool.Exec(ctx, insert, id, key, lastPolledAt); err != nil {
+		t.Fatalf("seed reconciling payment %s: %v", id, err)
+	}
+}
+
 func buildTestUnknownEvent(p domain.Payment) (outbox.Event, error) {
 	return outbox.NewEvent("payment", p.ID, "PaymentUnknown", map[string]string{
 		"payment_id": p.ID,
@@ -195,6 +208,61 @@ func TestPromoteStaleProcessingLeavesAFreshRowAlone(t *testing.T) {
 	if status := getPaymentStatus(t, ctx, pool, "pay_fresh"); status != string(domain.StatusProcessing) {
 		t.Errorf("status = %q, want processing (unchanged)", status)
 	}
+}
+
+// TestReconcileResolvesAStaleProcessingPaymentWithinOnePass proves promotion
+// and claiming compose within a single ReconcileOnce call: a row stranded in
+// processing is promoted to unknown, claimed into reconciling and settled, all
+// in one pass. It would pass if ReconcileOnce never wired PromoteStaleProcessing
+// into its pass at all, since nothing else would move the row out of
+// processing for the claim to ever see it.
+func TestReconcileResolvesAStaleProcessingPaymentWithinOnePass(t *testing.T) {
+	ctx, pool, store := newReconcileStore(t)
+	server := newMockPayServer(t, 0)
+	seedProcessingPayment(t, ctx, pool, "pay_stranded", "key_stranded", time.Now().Add(-2*time.Hour))
+
+	queryClient := provider.NewClient(server.URL, time.Second)
+	opts := defaultReconcilerOptions()
+	opts.StaleProcessingAfter = time.Hour
+	reconciler := app.NewReconciler(store, queryClient, silentLogger(), opts)
+
+	if _, err := reconciler.ReconcileOnce(ctx); err != nil {
+		t.Fatalf("ReconcileOnce: %v", err)
+	}
+
+	// key_stranded was never sent to the provider, so the query the claim
+	// triggers finds nothing and the payment settles failed.
+	if status := getPaymentStatus(t, ctx, pool, "pay_stranded"); status != string(domain.StatusFailed) {
+		t.Errorf("status = %q, want failed", status)
+	}
+	assertOutboxCount(t, ctx, pool, "pay_stranded", "PaymentUnknown", 1)
+	assertOutboxCount(t, ctx, pool, "pay_stranded", "PaymentFailed", 1)
+}
+
+// TestReconcileRecoversAStaleReconcilingPayment is the critical-fix proof: a
+// payment claimed into reconciling and never settled - a crash, a cancelled
+// context, a failed Settle - would strand there forever if ClaimReconcilable
+// only ever selected unknown rows, since nothing else reads a reconciling row
+// back. It would pass only once the claim's candidate predicate also admits
+// a reconciling row whose last_polled_at is older than StaleProcessingAfter.
+func TestReconcileRecoversAStaleReconcilingPayment(t *testing.T) {
+	ctx, pool, store := newReconcileStore(t)
+	server := newMockPayServer(t, 0)
+	seedReconcilingPayment(t, ctx, pool, "pay_stranded_reconciling", "key_stranded_reconciling", time.Now().Add(-2*time.Hour))
+
+	queryClient := provider.NewClient(server.URL, time.Second)
+	opts := defaultReconcilerOptions()
+	opts.StaleProcessingAfter = time.Hour
+	reconciler := app.NewReconciler(store, queryClient, silentLogger(), opts)
+
+	if _, err := reconciler.ReconcileOnce(ctx); err != nil {
+		t.Fatalf("ReconcileOnce: %v", err)
+	}
+
+	if status := getPaymentStatus(t, ctx, pool, "pay_stranded_reconciling"); status != string(domain.StatusFailed) {
+		t.Errorf("status = %q, want failed", status)
+	}
+	assertOutboxCount(t, ctx, pool, "pay_stranded_reconciling", "PaymentFailed", 1)
 }
 
 // TestReconcileDrivesAChargedTimeoutToSucceeded would pass if the reconciler
@@ -390,13 +458,13 @@ type flakyStore struct {
 	calls             int
 }
 
-func (f *flakyStore) ClaimReconcilable(ctx context.Context, limit int) ([]domain.Payment, error) {
+func (f *flakyStore) ClaimReconcilable(ctx context.Context, staleAfter, ageCap time.Duration, limit int) ([]domain.Payment, error) {
 	f.calls++
 	if f.remainingFailures > 0 {
 		f.remainingFailures--
 		return nil, errors.New("simulated transient database error")
 	}
-	return f.PaymentStore.ClaimReconcilable(ctx, limit)
+	return f.PaymentStore.ClaimReconcilable(ctx, staleAfter, ageCap, limit)
 }
 
 // TestRunSurvivesAFailingBatch proves a batch error does not stop the loop:

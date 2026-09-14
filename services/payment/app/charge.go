@@ -8,14 +8,6 @@ import (
 	"github.com/tunedev/go-resilient-commerce-lab/services/payment/domain"
 )
 
-// Event types recorded against a payment's aggregate. Shared by Charge and
-// the Reconciler: both settle a payment to succeeded, failed or unknown.
-const (
-	eventPaymentSucceeded = "PaymentSucceeded"
-	eventPaymentFailed    = "PaymentFailed"
-	eventPaymentUnknown   = "PaymentUnknown"
-)
-
 // ChargeCommand is a request to charge a payment method for an order.
 type ChargeCommand struct {
 	OrderID         string

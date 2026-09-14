@@ -35,12 +35,23 @@ type PaymentStore interface {
 	// ByID returns the payment, or domain.ErrPaymentNotFound.
 	ByID(ctx context.Context, id string) (domain.Payment, error)
 
-	// ClaimReconcilable moves up to limit payments from unknown to reconciling
-	// and returns them, oldest unpolled first. Claimed rows are locked for the
-	// transaction with FOR UPDATE SKIP LOCKED so a second worker takes
+	// ClaimReconcilable moves up to limit payments to reconciling and returns
+	// them, oldest unpolled first. A payment already unknown is always a
+	// candidate. A payment already reconciling is a candidate too once its
+	// last_polled_at is older than staleAfter: an earlier pass claimed it and
+	// never settled it - a crash, a cancelled context, a failed Settle - and
+	// it is presumed abandoned. Reclaiming a stale reconciling row is a lease
+	// renewal, not a transition: it stamps last_polled_at and leaves status
+	// where it is; unknown -> reconciling is the only status change this
+	// makes, and that is the one edge the domain allows out of unknown. A
+	// candidate already older than ageCap is claimed the same as any other,
+	// but attempt_count and last_polled_at are left untouched for it: it is
+	// about to be escalated to manual_review without being polled, so
+	// recording a poll against it would be false. Claimed rows are locked for
+	// the transaction with FOR UPDATE SKIP LOCKED so a second worker takes
 	// different rows rather than queueing; the status guard in the UPDATE is
-	// what makes a double claim harmless.
-	ClaimReconcilable(ctx context.Context, limit int) ([]domain.Payment, error)
+	// what makes a double claim harmless regardless.
+	ClaimReconcilable(ctx context.Context, staleAfter, ageCap time.Duration, limit int) ([]domain.Payment, error)
 
 	// PromoteStaleProcessing moves payments left in processing for longer than
 	// olderThan to unknown, appending one PaymentUnknown event each. A charge

@@ -10,15 +10,17 @@ import (
 	"github.com/tunedev/go-resilient-commerce-lab/services/payment/domain"
 )
 
-// eventPaymentManualReview is recorded when a payment ages out of
-// reconciliation and is handed to a human.
-const eventPaymentManualReview = "PaymentManualReviewRequired"
-
 // ReconcilerOptions configures the reconcile loop.
 type ReconcilerOptions struct {
-	Interval             time.Duration
-	AgeCap               time.Duration
-	BatchSize            int
+	Interval  time.Duration
+	AgeCap    time.Duration
+	BatchSize int
+
+	// StaleProcessingAfter bounds how long a charge attempt, or a
+	// reconciliation query, could still plausibly be in flight. Past it, a
+	// processing payment is presumed stranded and promoted to unknown, and a
+	// reconciling payment is presumed abandoned by whatever pass claimed it
+	// and is reclaimed for another attempt.
 	StaleProcessingAfter time.Duration
 }
 
@@ -49,8 +51,13 @@ func (r *Reconciler) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if _, err := r.ReconcileOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			n, err := r.ReconcileOnce(ctx)
+			if err != nil && !errors.Is(err, context.Canceled) {
 				r.logger.ErrorContext(ctx, "payment reconcile", slog.Any("error", err))
+				continue
+			}
+			if n > 0 {
+				r.logger.InfoContext(ctx, "reconciled payments", slog.Int("count", n))
 			}
 		}
 	}
@@ -65,7 +72,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
-	claimed, err := r.store.ClaimReconcilable(ctx, r.opts.BatchSize)
+	claimed, err := r.store.ClaimReconcilable(ctx, r.opts.StaleProcessingAfter, r.opts.AgeCap, r.opts.BatchSize)
 	if err != nil {
 		return 0, err
 	}
