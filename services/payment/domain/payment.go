@@ -30,6 +30,29 @@ var transitions = map[Status][]Status{
 	StatusReconciling: {StatusSucceeded, StatusFailed, StatusUnknown, StatusManualReview},
 }
 
+// allStatuses lists every status in declaration order, so PredecessorsOf can
+// walk transitions in a fixed order instead of Go's randomized map order.
+var allStatuses = []Status{
+	StatusProcessing, StatusSucceeded, StatusFailed, StatusUnknown, StatusReconciling, StatusManualReview,
+}
+
+// PredecessorsOf returns the statuses that may legally transition to next, in
+// a fixed order, derived from transitions - the only place an edge is
+// written. A status nothing transitions to, such as the initial processing,
+// returns an empty slice.
+func PredecessorsOf(next Status) []Status {
+	var predecessors []Status
+	for _, from := range allStatuses {
+		for _, to := range transitions[from] {
+			if to == next {
+				predecessors = append(predecessors, from)
+				break
+			}
+		}
+	}
+	return predecessors
+}
+
 // Payment records a charge attempt against an order.
 type Payment struct {
 	ID                string

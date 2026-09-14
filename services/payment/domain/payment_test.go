@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/tunedev/go-resilient-commerce-lab/services/payment/domain"
@@ -65,6 +66,31 @@ func TestAnUnknownPaymentCannotSettleWithoutReconciling(t *testing.T) {
 	if p.CanTransitionTo(domain.StatusFailed) {
 		t.Error("unknown -> failed allowed: an unknown payment must be reconciled " +
 			"against the provider before it can be called settled")
+	}
+}
+
+func TestPredecessorsOfSucceededAndFailedExcludeUnknown(t *testing.T) {
+	want := []domain.Status{domain.StatusProcessing, domain.StatusReconciling}
+
+	if got := domain.PredecessorsOf(domain.StatusSucceeded); !slices.Equal(got, want) {
+		t.Errorf("PredecessorsOf(succeeded) = %v, want %v", got, want)
+	}
+	if got := domain.PredecessorsOf(domain.StatusFailed); !slices.Equal(got, want) {
+		t.Errorf("PredecessorsOf(failed) = %v, want %v", got, want)
+	}
+}
+
+func TestPredecessorsOfReconcilingIsOnlyUnknown(t *testing.T) {
+	want := []domain.Status{domain.StatusUnknown}
+
+	if got := domain.PredecessorsOf(domain.StatusReconciling); !slices.Equal(got, want) {
+		t.Errorf("PredecessorsOf(reconciling) = %v, want %v", got, want)
+	}
+}
+
+func TestPredecessorsOfAStatusNothingTransitionsToIsEmpty(t *testing.T) {
+	if got := domain.PredecessorsOf(domain.StatusProcessing); len(got) != 0 {
+		t.Errorf("PredecessorsOf(processing) = %v, want empty", got)
 	}
 }
 

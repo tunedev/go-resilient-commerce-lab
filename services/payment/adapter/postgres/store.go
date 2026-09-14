@@ -24,18 +24,6 @@ const pgUniqueViolation = "23505"
 // constraint on payments.idempotency_key.
 const idempotencyKeyConstraint = "payments_idempotency_key_key"
 
-// legalPredecessors lists, for each status, the statuses a payment may hold
-// to legally move to it. It mirrors domain's transition table's inbound
-// edges; a payment in any other status, including unknown for succeeded and
-// failed, cannot reach it.
-var legalPredecessors = map[domain.Status][]string{
-	domain.StatusSucceeded:    {string(domain.StatusProcessing), string(domain.StatusReconciling)},
-	domain.StatusFailed:       {string(domain.StatusProcessing), string(domain.StatusReconciling)},
-	domain.StatusUnknown:      {string(domain.StatusProcessing), string(domain.StatusReconciling)},
-	domain.StatusReconciling:  {string(domain.StatusUnknown)},
-	domain.StatusManualReview: {string(domain.StatusUnknown), string(domain.StatusReconciling)},
-}
-
 // Store is the app.PaymentStore implementation.
 type Store struct {
 	pool *pgxpool.Pool
@@ -84,7 +72,9 @@ func (s *Store) Settle(ctx context.Context, id string, next domain.Status, provi
 
 // settlePayment applies the guarded UPDATE and resolves the ambiguity of
 // zero rows affected: the payment either does not exist or is in a status
-// with no edge to next.
+// with no edge to next. The WHERE clause's predecessor list comes from
+// domain.PredecessorsOf, so the database guard always matches the domain
+// state machine.
 func settlePayment(ctx context.Context, tx pgx.Tx, id string, next domain.Status, providerRef string) (domain.Payment, error) {
 	const update = `
 UPDATE payments
@@ -93,7 +83,7 @@ UPDATE payments
 RETURNING id, order_id, provider_reference, idempotency_key, amount_minor,
           currency, status, attempt_count, last_polled_at, created_at, updated_at`
 
-	p, err := scanPayment(tx.QueryRow(ctx, update, id, next, providerRef, legalPredecessors[next]))
+	p, err := scanPayment(tx.QueryRow(ctx, update, id, next, providerRef, statusStrings(domain.PredecessorsOf(next))))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Payment{}, classifyMissingTransition(ctx, tx, id, next)
 	}
@@ -101,6 +91,15 @@ RETURNING id, order_id, provider_reference, idempotency_key, amount_minor,
 		return domain.Payment{}, fmt.Errorf("payment: settle %s to %s: %w", id, next, err)
 	}
 	return p, nil
+}
+
+// statusStrings converts statuses to strings for the ANY($4) query parameter.
+func statusStrings(statuses []domain.Status) []string {
+	out := make([]string, len(statuses))
+	for i, s := range statuses {
+		out[i] = string(s)
+	}
+	return out
 }
 
 // classifyMissingTransition distinguishes a missing payment from one that
