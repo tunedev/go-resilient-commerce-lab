@@ -113,12 +113,17 @@ func (p *Provider) charge(ctx context.Context, idempotencyKey, paymentMethodID s
 	}
 }
 
-// record stores a new charge under idempotencyKey and returns it.
+// record returns the charge already stored under idempotencyKey, or creates
+// and stores one. The check and the write happen under one lock hold, so two
+// concurrent calls for the same key cannot each mint a distinct charge_id.
 func (p *Provider) record(idempotencyKey string, status chargeStatus) chargeResult {
-	result := chargeResult{id: newChargeID(), status: status}
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	if existing, ok := p.charges[idempotencyKey]; ok {
+		return existing
+	}
+	result := chargeResult{id: newChargeID(), status: status}
 	p.charges[idempotencyKey] = result
-	p.mu.Unlock()
 	return result
 }
 

@@ -188,6 +188,38 @@ func TestTimeoutUnchargedRecordsNothing(t *testing.T) {
 	}
 }
 
+// TestTimeoutUnchargedRespondsWithProviderUnavailable observes the response
+// pm_timeout_uncharged actually sends once HangFor elapses, rather than only
+// inferring its behaviour from the absence of a recorded charge. It would
+// pass if that branch answered 200 succeeded while still recording nothing,
+// which is exactly the self-contradiction this mode exists to rule out.
+func TestTimeoutUnchargedRespondsWithProviderUnavailable(t *testing.T) {
+	server, provider := newServer(t)
+	provider.HangFor = 50 * time.Millisecond
+
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := postCharge(client, server.URL, "key_timeout_uncharged_response", "pm_timeout_uncharged")
+	if err != nil {
+		t.Fatalf("POST /charges: %v", err)
+	}
+	defer closeBody(t, resp)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", resp.StatusCode)
+	}
+
+	var body struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode error body: %v", err)
+	}
+	if body.Error.Code != "provider_unavailable" {
+		t.Errorf("error code = %q, want provider_unavailable", body.Error.Code)
+	}
+}
+
 // TestDownReturns503 would pass if pm_down returned a success or recorded a
 // charge instead of failing immediately.
 func TestDownReturns503(t *testing.T) {
