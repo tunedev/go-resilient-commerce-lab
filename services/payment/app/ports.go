@@ -52,7 +52,10 @@ type ChargeInput struct {
 	PaymentMethodID string
 }
 
-// Charger takes money. Only the Charge use case holds one.
+// Charger takes money. Only the Charge use case holds one. When Charge
+// returns a non-nil error, the ChargeResult it returns alongside it is the
+// zero value: callers must not read Reference, Definitive or Succeeded off
+// an error return.
 type Charger interface {
 	Charge(ctx context.Context, in ChargeInput) (ChargeResult, error)
 }

@@ -95,10 +95,36 @@ func validChargeCommand() app.ChargeCommand {
 func TestChargeSucceedsOnADefinitiveSuccess(t *testing.T) {
 	store := &fakeStore{settleResult: domain.Payment{ID: "pay_test", Status: domain.StatusSucceeded}}
 	charger := &fakeCharger{result: app.ChargeResult{Reference: "ref_1", Definitive: true, Succeeded: true}}
+	cmd := validChargeCommand()
 
-	p, _, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	p, _, err := newCharge(store, charger).Execute(context.Background(), cmd)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
+	}
+
+	wantCreated := domain.Payment{
+		ID:             "pay_test",
+		OrderID:        cmd.OrderID,
+		AmountMinor:    cmd.AmountMinor,
+		Currency:       cmd.Currency,
+		Status:         domain.StatusProcessing,
+		IdempotencyKey: cmd.IdempotencyKey,
+	}
+	if store.created != wantCreated {
+		t.Errorf("Create received %+v, want %+v", store.created, wantCreated)
+	}
+	if store.settleID != "pay_test" {
+		t.Errorf("Settle id = %q, want pay_test", store.settleID)
+	}
+	wantInput := app.ChargeInput{
+		IdempotencyKey:  cmd.IdempotencyKey,
+		OrderID:         cmd.OrderID,
+		AmountMinor:     cmd.AmountMinor,
+		Currency:        cmd.Currency,
+		PaymentMethodID: cmd.PaymentMethodID,
+	}
+	if charger.lastInput != wantInput {
+		t.Errorf("Charge input = %+v, want %+v", charger.lastInput, wantInput)
 	}
 
 	if p.Status != domain.StatusSucceeded {
@@ -166,7 +192,7 @@ func TestChargeIsUnknownWhenTheProviderErrors(t *testing.T) {
 
 func TestChargeIsUnknownWhenTheAnswerIsNotDefinitive(t *testing.T) {
 	store := &fakeStore{settleResult: domain.Payment{ID: "pay_test", Status: domain.StatusUnknown}}
-	charger := &fakeCharger{result: app.ChargeResult{Definitive: false}}
+	charger := &fakeCharger{result: app.ChargeResult{Definitive: false, Succeeded: true}}
 
 	p, _, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
 	if err != nil {
@@ -237,9 +263,12 @@ func TestChargeSurfacesALookupFailure(t *testing.T) {
 	store := &fakeStore{byKeyResults: []byKeyResult{{err: lookupErr}}}
 	charger := &fakeCharger{}
 
-	_, _, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
+	_, created, err := newCharge(store, charger).Execute(context.Background(), validChargeCommand())
 	if !errors.Is(err, lookupErr) {
 		t.Fatalf("err = %v, want the lookup error", err)
+	}
+	if created {
+		t.Error("created = true, want false: Execute returned an error")
 	}
 	if charger.chargeCalls != 0 {
 		t.Errorf("charger called %d times, want 0", charger.chargeCalls)
