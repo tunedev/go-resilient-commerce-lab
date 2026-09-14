@@ -748,7 +748,7 @@ Added to `PaymentStore`:
 // FOR UPDATE SKIP LOCKED so a second worker takes different rows rather than
 // queueing; the status guard in the UPDATE is what makes a double claim
 // harmless.
-ClaimReconcilable(ctx context.Context, limit, staleAfter time.Duration) ([]domain.Payment, error)
+ClaimReconcilable(ctx context.Context, staleAfter, ageCap time.Duration, limit int) ([]domain.Payment, error)
 ```
 
 `ReconcileOnce` is exported so tests drive one pass deterministically instead of sleeping on a ticker. `Run` is the ticker loop and matches `services/inventory/app/sweeper.go` exactly — same shutdown shape, same error handling, same logging. Read it and follow it. A batch that fails is logged and retried next tick; it does not kill the loop.
