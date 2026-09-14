@@ -744,9 +744,10 @@ Added to `PaymentStore`:
 // unpolled first: rows in unknown, and rows left in reconciling by a pass that
 // did not finish. Claiming moves unknown to reconciling and renews the lease on
 // a row already there, so a worker killed between claiming and settling does
-// not strand the payment. The lease is updated_at, which is NOT NULL and
-// stamped by every writer; last_polled_at is nullable and would make a row
-// that was never polled permanently invisible to this query. Claimed rows are locked for the transaction with
+// not strand the payment. The lease is updated_at, which is NOT NULL, stamped
+// by every writer, and ordered on, so a long-stale row sorts ahead of a fresh
+// arrival; last_polled_at is nullable and would make a row that was never
+// polled permanently invisible to this query. Claimed rows are locked for the transaction with
 // FOR UPDATE SKIP LOCKED so a second worker takes different rows rather than
 // queueing; the status guard in the UPDATE is what makes a double claim
 // harmless.
