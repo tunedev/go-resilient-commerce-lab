@@ -51,7 +51,7 @@ VALUES ($1, $2, $3, $4, $5, $6)`
 }
 
 // Settle moves the payment to next and appends events in one transaction.
-// The transition is guarded by legalPredecessors[next] in the UPDATE's WHERE
+// The transition is guarded by domain.PredecessorsOf(next) in the UPDATE's WHERE
 // clause, so an illegal edge is rejected even if the caller never consulted
 // the domain state machine.
 func (s *Store) Settle(ctx context.Context, id string, next domain.Status, providerRef string, events []outbox.Event) (domain.Payment, error) {
