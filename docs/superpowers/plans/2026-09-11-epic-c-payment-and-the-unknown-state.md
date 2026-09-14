@@ -729,7 +729,9 @@ So the reconciler's pass begins by promoting stranded rows:
 PromoteStaleProcessing(ctx context.Context, olderThan time.Duration, limit int, buildEvent func(domain.Payment) (outbox.Event, error)) (int, error)
 ```
 
-It uses the `processing -> unknown` edge the transition table already allows, so the domain needs no change, and the existing claim then handles those rows exactly like any other unknown. `StaleProcessingAfter` is wired in Task 10 from `cfg.ProviderTimeout * 2` — long enough that a charge still in flight is never promoted, short enough that a stranded row is picked up on the next pass. It is derived rather than a new environment variable, because it is not an independent knob: it only means "longer than a charge could possibly still be running".
+**Every non-terminal state must be reachable by a claim.** `processing` was not, which is what this promotion fixes; `reconciling` is not either, which the claim itself fixes by also taking rows left there by a pass that died. A process killed between claiming and settling, a graceful shutdown cancelling the context after the claim committed, or any `Settle` failure all leave a row in `reconciling`, and a payment that may have been charged must never be one crash away from invisible. Re-claiming such a row renews its lease rather than transitioning it, so the state machine is not bypassed.
+
+The promotion uses the `processing -> unknown` edge the transition table already allows, so the domain needs no change, and the existing claim then handles those rows exactly like any other unknown. `StaleProcessingAfter` is wired in Task 10 from `cfg.ProviderTimeout * 2` — long enough that a charge still in flight is never promoted, short enough that a stranded row is picked up on the next pass. It is derived rather than a new environment variable, because it is not an independent knob: it only means "longer than a charge could possibly still be running".
 
 Test it: insert a `processing` payment with `updated_at` well in the past, run one pass, and assert it ends `unknown` with one `PaymentUnknown` event. Then assert a *fresh* `processing` payment is left alone — a promotion that fires too eagerly would mark live charges unknown and send the reconciler to ask about payments still in flight.
 
@@ -738,12 +740,15 @@ Test it: insert a `processing` payment with `updated_at` well in the past, run o
 Added to `PaymentStore`:
 
 ```go
-// ClaimReconcilable moves up to limit payments from unknown to reconciling and
-// returns them, oldest unpolled first. Claimed rows are locked for the
-// transaction with FOR UPDATE SKIP LOCKED so a second worker takes different
-// rows rather than queueing; the status guard in the UPDATE is what makes a
-// double claim harmless.
-ClaimReconcilable(ctx context.Context, limit int) ([]domain.Payment, error)
+// ClaimReconcilable claims up to limit payments and returns them, oldest
+// unpolled first: rows in unknown, and rows left in reconciling by a pass that
+// did not finish. Claiming moves unknown to reconciling and renews the lease on
+// a row already there, so a worker killed between claiming and settling does
+// not strand the payment. Claimed rows are locked for the transaction with
+// FOR UPDATE SKIP LOCKED so a second worker takes different rows rather than
+// queueing; the status guard in the UPDATE is what makes a double claim
+// harmless.
+ClaimReconcilable(ctx context.Context, limit, staleAfter time.Duration) ([]domain.Payment, error)
 ```
 
 `ReconcileOnce` is exported so tests drive one pass deterministically instead of sleeping on a ticker. `Run` is the ticker loop and matches `services/inventory/app/sweeper.go` exactly — same shutdown shape, same error handling, same logging. Read it and follow it. A batch that fails is logged and retried next tick; it does not kill the loop.
