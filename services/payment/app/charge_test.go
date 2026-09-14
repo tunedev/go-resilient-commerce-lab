@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/tunedev/go-resilient-commerce-lab/internal/outbox"
 	"github.com/tunedev/go-resilient-commerce-lab/services/payment/app"
@@ -62,6 +63,17 @@ func (f *fakeStore) ByKey(_ context.Context, _ string) (domain.Payment, error) {
 
 func (f *fakeStore) ByID(_ context.Context, _ string) (domain.Payment, error) {
 	return domain.Payment{}, domain.ErrPaymentNotFound
+}
+
+// ClaimReconcilable and PromoteStaleProcessing are exercised by
+// reconcile_test.go, not by the Charge use case tests. Stub implementations
+// only keep fakeStore satisfying app.PaymentStore.
+func (f *fakeStore) ClaimReconcilable(_ context.Context, _ int) ([]domain.Payment, error) {
+	return nil, nil
+}
+
+func (f *fakeStore) PromoteStaleProcessing(_ context.Context, _ time.Duration, _ int, _ func(domain.Payment) (outbox.Event, error)) (int, error) {
+	return 0, nil
 }
 
 // fakeCharger is a hand-written Charger for the use case tests.

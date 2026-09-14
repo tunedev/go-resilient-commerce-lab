@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -150,6 +151,132 @@ SELECT id, order_id, provider_reference, idempotency_key, amount_minor, currency
 		return domain.Payment{}, fmt.Errorf("payment: by id: %w", err)
 	}
 	return p, nil
+}
+
+// ClaimReconcilable moves up to limit payments from unknown to reconciling,
+// oldest unpolled first, and returns them. The candidate select and the
+// update run as one statement: FOR UPDATE SKIP LOCKED in the CTE means a
+// second worker's select skips these rows entirely, and the status = 'unknown'
+// guard on the UPDATE is what makes a double claim harmless regardless.
+func (s *Store) ClaimReconcilable(ctx context.Context, limit int) ([]domain.Payment, error) {
+	const claim = `
+WITH candidates AS (
+    SELECT id FROM payments
+     WHERE status = 'unknown'
+     ORDER BY last_polled_at NULLS FIRST
+     LIMIT $1
+     FOR UPDATE SKIP LOCKED
+)
+UPDATE payments
+   SET status = 'reconciling', attempt_count = attempt_count + 1,
+       last_polled_at = now(), updated_at = now()
+ WHERE id IN (SELECT id FROM candidates) AND status = 'unknown'
+RETURNING id, order_id, provider_reference, idempotency_key, amount_minor,
+          currency, status, attempt_count, last_polled_at, created_at, updated_at`
+
+	rows, err := s.pool.Query(ctx, claim, limit)
+	if err != nil {
+		return nil, fmt.Errorf("payment: claim reconcilable: %w", err)
+	}
+	defer rows.Close()
+
+	var claimed []domain.Payment
+	for rows.Next() {
+		p, err := scanPayment(rows)
+		if err != nil {
+			return nil, fmt.Errorf("payment: scan claimed payment: %w", err)
+		}
+		claimed = append(claimed, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("payment: claimed payment rows: %w", err)
+	}
+	return claimed, nil
+}
+
+// PromoteStaleProcessing moves payments left in processing for longer than
+// olderThan to unknown, appending one event per promotion, all in one
+// transaction.
+func (s *Store) PromoteStaleProcessing(ctx context.Context, olderThan time.Duration, limit int, buildEvent func(domain.Payment) (outbox.Event, error)) (int, error) {
+	promoted := 0
+	err := infrapg.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		stale, err := claimStaleProcessing(ctx, tx, olderThan, limit)
+		if err != nil {
+			return err
+		}
+		for _, p := range stale {
+			ok, err := promoteOne(ctx, tx, p, buildEvent)
+			if err != nil {
+				return err
+			}
+			if ok {
+				promoted++
+			}
+		}
+		return nil
+	})
+	return promoted, err
+}
+
+// claimStaleProcessing locks and returns processing payments whose updated_at
+// is older than cutoff.
+func claimStaleProcessing(ctx context.Context, tx pgx.Tx, olderThan time.Duration, limit int) ([]domain.Payment, error) {
+	const query = `
+SELECT id, order_id, provider_reference, idempotency_key, amount_minor, currency,
+       status, attempt_count, last_polled_at, created_at, updated_at
+  FROM payments
+ WHERE status = 'processing' AND updated_at <= $1
+ ORDER BY updated_at
+ FOR UPDATE SKIP LOCKED
+ LIMIT $2`
+
+	cutoff := time.Now().Add(-olderThan)
+	rows, err := tx.Query(ctx, query, cutoff, limit)
+	if err != nil {
+		return nil, fmt.Errorf("payment: claim stale processing: %w", err)
+	}
+	defer rows.Close()
+
+	var stale []domain.Payment
+	for rows.Next() {
+		p, err := scanPayment(rows)
+		if err != nil {
+			return nil, fmt.Errorf("payment: scan stale payment: %w", err)
+		}
+		stale = append(stale, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("payment: stale payment rows: %w", err)
+	}
+	return stale, nil
+}
+
+// promoteOne moves p to unknown and appends the event buildEvent produces for
+// it. It reports false, with no error, when a concurrent call already moved
+// p out of processing.
+func promoteOne(ctx context.Context, tx pgx.Tx, p domain.Payment, buildEvent func(domain.Payment) (outbox.Event, error)) (bool, error) {
+	const update = `
+UPDATE payments
+   SET status = 'unknown', updated_at = now()
+ WHERE id = $1 AND status = 'processing'`
+
+	tag, err := tx.Exec(ctx, update, p.ID)
+	if err != nil {
+		return false, fmt.Errorf("payment: promote %s to unknown: %w", p.ID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+
+	p.Status = domain.StatusUnknown
+	event, err := buildEvent(p)
+	if err != nil {
+		return false, err
+	}
+	if err := outbox.Append(ctx, tx, event); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // row is satisfied by both pgxpool.Pool.QueryRow and pgx.Tx.QueryRow.

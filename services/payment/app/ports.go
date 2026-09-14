@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/tunedev/go-resilient-commerce-lab/internal/outbox"
 	"github.com/tunedev/go-resilient-commerce-lab/services/payment/domain"
@@ -33,6 +34,19 @@ type PaymentStore interface {
 
 	// ByID returns the payment, or domain.ErrPaymentNotFound.
 	ByID(ctx context.Context, id string) (domain.Payment, error)
+
+	// ClaimReconcilable moves up to limit payments from unknown to reconciling
+	// and returns them, oldest unpolled first. Claimed rows are locked for the
+	// transaction with FOR UPDATE SKIP LOCKED so a second worker takes
+	// different rows rather than queueing; the status guard in the UPDATE is
+	// what makes a double claim harmless.
+	ClaimReconcilable(ctx context.Context, limit int) ([]domain.Payment, error)
+
+	// PromoteStaleProcessing moves payments left in processing for longer than
+	// olderThan to unknown, appending one PaymentUnknown event each. A charge
+	// was attempted and the outcome was never recorded, which is what unknown
+	// means.
+	PromoteStaleProcessing(ctx context.Context, olderThan time.Duration, limit int, buildEvent func(domain.Payment) (outbox.Event, error)) (int, error)
 }
 
 // ChargeResult is the provider's answer. Definitive is false for every
