@@ -17,7 +17,7 @@ import (
 // would rather than calling a handler function directly.
 func newServer(t *testing.T) (*httptest.Server, *mockpay.Provider) {
 	t.Helper()
-	p := mockpay.New(time.Now)
+	p := mockpay.New()
 	mux := http.NewServeMux()
 	p.Register(mux)
 	server := httptest.NewServer(mux)

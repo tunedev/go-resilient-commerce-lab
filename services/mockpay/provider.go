@@ -51,19 +51,16 @@ type Provider struct {
 	// SlowFor is how long pm_slow_3s sleeps before succeeding.
 	SlowFor time.Duration
 
-	clock func() time.Time
-
 	mu         sync.Mutex
 	charges    map[string]chargeResult // idempotency_key -> charge
 	postCounts map[string]int          // idempotency_key -> POST /charges count
 }
 
 // New builds a Provider with the default hang and slow durations.
-func New(clock func() time.Time) *Provider {
+func New() *Provider {
 	return &Provider{
 		HangFor:    30 * time.Second,
 		SlowFor:    3 * time.Second,
-		clock:      clock,
 		charges:    make(map[string]chargeResult),
 		postCounts: make(map[string]int),
 	}

@@ -54,7 +54,7 @@ func defaultReconcilerOptions() app.ReconcilerOptions {
 // on pm_timeout_charged and pm_timeout_uncharged.
 func newMockPayServer(t *testing.T, hangFor time.Duration) *httptest.Server {
 	t.Helper()
-	p := mockpay.New(time.Now)
+	p := mockpay.New()
 	p.HangFor = hangFor
 	mux := http.NewServeMux()
 	p.Register(mux)

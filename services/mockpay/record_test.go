@@ -3,7 +3,6 @@ package mockpay
 import (
 	"sync"
 	"testing"
-	"time"
 )
 
 // TestRecordConcurrentCallsMintExactlyOneChargeID calls the unexported
@@ -15,7 +14,7 @@ import (
 // same lock hold, since two callers released at the same instant could then
 // both see no existing charge and each store their own.
 func TestRecordConcurrentCallsMintExactlyOneChargeID(t *testing.T) {
-	p := New(time.Now)
+	p := New()
 	const n = 50
 
 	ids := make([]string, n)

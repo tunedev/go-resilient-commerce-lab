@@ -51,7 +51,7 @@ func run() error {
 		}
 	}()
 
-	provider := mockpay.New(time.Now)
+	provider := mockpay.New()
 
 	mux := http.NewServeMux()
 	httpx.Route(mux, "GET /healthz", httpx.Health())

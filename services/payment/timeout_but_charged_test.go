@@ -91,7 +91,7 @@ func TestATimeoutThatChargedAndATimeoutThatDidNotEndOppositely(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 
-	mockProvider := mockpay.New(time.Now)
+	mockProvider := mockpay.New()
 	mockProvider.HangFor = 2 * time.Second
 	mux := http.NewServeMux()
 	mockProvider.Register(mux)

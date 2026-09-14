@@ -35,7 +35,7 @@ func newRegisteredMux(t *testing.T) *http.ServeMux {
 	}
 
 	providerMux := http.NewServeMux()
-	mockpay.New(time.Now).Register(providerMux)
+	mockpay.New().Register(providerMux)
 	providerServer := httptest.NewServer(providerMux)
 	t.Cleanup(providerServer.Close)
 
