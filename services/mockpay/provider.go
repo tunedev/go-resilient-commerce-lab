@@ -53,6 +53,7 @@ type Provider struct {
 
 	mu         sync.Mutex
 	charges    map[string]chargeResult // idempotency_key -> charge
+	declines   map[string]chargeResult // idempotency_key -> decline, kept out of charges so GET /charges/{key} still reports not found
 	postCounts map[string]int          // idempotency_key -> POST /charges count
 }
 
@@ -62,6 +63,7 @@ func New() *Provider {
 		HangFor:    30 * time.Second,
 		SlowFor:    3 * time.Second,
 		charges:    make(map[string]chargeResult),
+		declines:   make(map[string]chargeResult),
 		postCounts: make(map[string]int),
 	}
 }
@@ -85,7 +87,7 @@ func (p *Provider) charge(ctx context.Context, idempotencyKey, paymentMethodID s
 	case pmOK:
 		return p.record(idempotencyKey, statusSucceeded), nil
 	case pmDecline:
-		return chargeResult{id: newChargeID(), status: statusDeclined}, nil
+		return p.recordDecline(idempotencyKey), nil
 	case pmTimeoutCharged:
 		result := p.record(idempotencyKey, statusSucceeded)
 		if err := sleep(ctx, p.HangFor); err != nil {
@@ -121,6 +123,21 @@ func (p *Provider) record(idempotencyKey string, status chargeStatus) chargeResu
 	}
 	result := chargeResult{id: newChargeID(), status: status}
 	p.charges[idempotencyKey] = result
+	return result
+}
+
+// recordDecline returns the decline already stored under idempotencyKey, or
+// creates and stores one, so a repeat POST under one key returns the same
+// charge_id instead of minting a fresh one. Declines live apart from charges:
+// no money moved, so findCharge must keep reporting not found for this key.
+func (p *Provider) recordDecline(idempotencyKey string) chargeResult {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if existing, ok := p.declines[idempotencyKey]; ok {
+		return existing
+	}
+	result := chargeResult{id: newChargeID(), status: statusDeclined}
+	p.declines[idempotencyKey] = result
 	return result
 }
 

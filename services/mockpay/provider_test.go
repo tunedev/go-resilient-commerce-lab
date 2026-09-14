@@ -310,6 +310,41 @@ func TestChargingTwiceUnderOneKeyRecordsOneCharge(t *testing.T) {
 	}
 }
 
+// TestDecliningTwiceUnderOneKeyRecordsOneDecline catches a repeat POST under
+// one idempotency key minting a second charge_id for a decline, and would
+// also catch a fix that stops GET /charges/{key} from 404ing on a declined
+// key.
+func TestDecliningTwiceUnderOneKeyRecordsOneDecline(t *testing.T) {
+	server, _ := newServer(t)
+
+	first, err := postCharge(server.Client(), server.URL, "key_decline_twice", "pm_decline")
+	if err != nil {
+		t.Fatalf("first POST: %v", err)
+	}
+	defer closeBody(t, first)
+	firstGot := decodeCharge(t, first)
+
+	second, err := postCharge(server.Client(), server.URL, "key_decline_twice", "pm_decline")
+	if err != nil {
+		t.Fatalf("second POST: %v", err)
+	}
+	defer closeBody(t, second)
+	secondGot := decodeCharge(t, second)
+
+	if secondGot.ChargeID != firstGot.ChargeID {
+		t.Errorf("charge_id changed between calls: %q vs %q", firstGot.ChargeID, secondGot.ChargeID)
+	}
+
+	getResp, err := getCharge(server.Client(), server.URL, "key_decline_twice")
+	if err != nil {
+		t.Fatalf("GET /charges: %v", err)
+	}
+	defer closeBody(t, getResp)
+	if getResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("get status = %d, want 404: a decline took no money", getResp.StatusCode)
+	}
+}
+
 // TestCancellingAHangingChargeKeepsTheCharge catches a charge that gets
 // rolled back when the request context is cancelled while pm_timeout_charged
 // is sleeping.
