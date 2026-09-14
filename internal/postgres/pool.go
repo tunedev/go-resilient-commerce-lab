@@ -8,8 +8,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// NewPool opens a connection pool and verifies it can reach the database.
+// NewPool opens a connection pool and verifies it can reach the database. An
+// empty dsn is rejected rather than passed on: pgx reads it as a local socket
+// connection under the OS user, which can silently reach the wrong database.
 func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	if dsn == "" {
+		return nil, fmt.Errorf("postgres: DATABASE_DSN is required")
+	}
+
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: parse dsn: %w", err)

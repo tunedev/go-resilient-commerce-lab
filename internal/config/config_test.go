@@ -2,7 +2,6 @@ package config_test
 
 import (
 	"log/slog"
-	"strings"
 	"testing"
 	"time"
 
@@ -52,18 +51,6 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	}
 	if cfg.ReconcileAgeCap != 5*time.Minute {
 		t.Errorf("ReconcileAgeCap = %v, want %v", cfg.ReconcileAgeCap, 5*time.Minute)
-	}
-}
-
-func TestLoadFailsWithoutRequiredValue(t *testing.T) {
-	t.Setenv("DATABASE_DSN", "")
-
-	_, err := config.Load("order")
-	if err == nil {
-		t.Fatal("Load succeeded without DATABASE_DSN, want error")
-	}
-	if !strings.Contains(err.Error(), "DATABASE_DSN") {
-		t.Errorf("error %q does not name the missing variable", err)
 	}
 }
 

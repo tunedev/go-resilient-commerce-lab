@@ -29,11 +29,6 @@ type Config struct {
 // Load reads configuration for the named service. It returns an error naming
 // the first variable that is required but unset, or that holds a malformed value.
 func Load(serviceName string) (Config, error) {
-	dsn, ok := os.LookupEnv("DATABASE_DSN")
-	if !ok || dsn == "" {
-		return Config{}, fmt.Errorf("config: DATABASE_DSN is required")
-	}
-
 	level, err := parseLevel(env("LOG_LEVEL", "info"))
 	if err != nil {
 		return Config{}, err
@@ -77,7 +72,7 @@ func Load(serviceName string) (Config, error) {
 	return Config{
 		ServiceName:              serviceName,
 		HTTPAddr:                 env("HTTP_ADDR", ":8080"),
-		DatabaseDSN:              dsn,
+		DatabaseDSN:              env("DATABASE_DSN", ""),
 		OTLPEndpoint:             env("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317"),
 		LogLevel:                 level,
 		OutboxPollInterval:       pollInterval,
