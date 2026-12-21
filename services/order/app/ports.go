@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/tunedev/go-resilient-commerce-lab/internal/idempotency"
 	"github.com/tunedev/go-resilient-commerce-lab/internal/outbox"
@@ -13,6 +14,22 @@ import (
 
 // ErrUnknownSKU is returned when no price exists for a requested sku.
 var ErrUnknownSKU = errors.New("unknown sku")
+
+// ErrSagaSuperseded is returned when a saga changed after the caller read it.
+var ErrSagaSuperseded = errors.New("saga changed since it was read")
+
+// SagaStore claims due sagas and records their transitions.
+type SagaStore interface {
+	// ClaimDue leases up to limit running sagas due now and returns them with
+	// their reservations, oldest next_attempt_at first.
+	ClaimDue(ctx context.Context, lease time.Duration, limit int) ([]domain.Saga, error)
+
+	// Record writes t.Saga, the order transition and events in one transaction,
+	// guarded by before.Version. Returns ErrSagaSuperseded when the version
+	// moved, and domain.ErrIllegalTransition when the order is not in a
+	// predecessor of t.OrderTo.
+	Record(ctx context.Context, before domain.Saga, t domain.Transition, events []outbox.Event) (domain.Saga, error)
+}
 
 // OrderStore persists orders.
 type OrderStore interface {
