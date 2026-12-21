@@ -15,4 +15,8 @@ var (
 	ErrInvalidQuantity = errors.New("item quantity must be positive")
 	// ErrOrderNotFound is returned when no order exists for an id.
 	ErrOrderNotFound = errors.New("order not found")
+	// ErrNoCause is returned for a compensation cause that is zero or unknown.
+	ErrNoCause = errors.New("no such compensation cause")
+	// ErrIllegalSagaResult is returned for a result the saga's step does not accept.
+	ErrIllegalSagaResult = errors.New("illegal saga result")
 )
