@@ -43,6 +43,7 @@ type reserveRequest struct {
 
 type reservationResponse struct {
 	ReservationID string `json:"reservation_id"`
+	Status        string `json:"status"`
 }
 
 type errorResponse struct {
@@ -51,9 +52,10 @@ type errorResponse struct {
 	} `json:"error"`
 }
 
-// Reserve holds quantity of sku for the order. A 409 insufficient_stock is
-// app.ErrOutOfStock; any other 4xx is app.ErrRejected; anything else that is
-// not a 200 or 201 carrying a reservation id is a transient error.
+// Reserve holds quantity of sku for the order. A 409 insufficient_stock, or a
+// success whose reservation is no longer reserved, is app.ErrOutOfStock; any
+// other 4xx is app.ErrRejected; anything else that is not a 200 or 201
+// carrying a reservation id is a transient error.
 func (c *Client) Reserve(ctx context.Context, orderID, sku string, quantity int, key string) (string, error) {
 	resp, err := c.post(ctx, "/inventory/reservations", reserveRequest{
 		OrderID: orderID, SKU: sku, Quantity: quantity, IdempotencyKey: key,
@@ -76,6 +78,9 @@ func (c *Client) Reserve(ctx context.Context, orderID, sku string, quantity int,
 	}
 	if body.ReservationID == "" {
 		return "", fmt.Errorf("inventory: reserve: response has no reservation_id")
+	}
+	if body.Status != "reserved" {
+		return "", fmt.Errorf("inventory: reserve: reservation %s is %q: %w", body.ReservationID, body.Status, app.ErrOutOfStock)
 	}
 	return body.ReservationID, nil
 }

@@ -48,6 +48,7 @@ func TestClientMapsResponses(t *testing.T) {
 	rows := []row{
 		{name: "reserve 201", call: reserve, status: 201, body: reservationBody, wantID: "res-1"},
 		{name: "reserve 200 replay", call: reserve, status: 200, body: reservationBody, wantID: "res-1"},
+		{name: "reserve 200 replay expired", call: reserve, status: 200, body: `{"reservation_id":"res-1","status":"expired"}`, wantErr: app.ErrOutOfStock},
 		{name: "reserve 409 insufficient stock", call: reserve, status: 409, body: stockBody, wantErr: app.ErrOutOfStock},
 		{name: "reserve 409 other", call: reserve, status: 409, body: otherBody, wantErr: app.ErrRejected},
 		{name: "reserve 400", call: reserve, status: 400, body: otherBody, wantErr: app.ErrRejected},

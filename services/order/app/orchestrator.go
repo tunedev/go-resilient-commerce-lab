@@ -154,6 +154,7 @@ func (o *Orchestrator) startPayment(ctx context.Context, s domain.Saga, order *d
 }
 
 func (o *Orchestrator) awaitPayment(ctx context.Context, s domain.Saga, order domain.Order) (domain.Saga, domain.Result, error) {
+	// Extend errors are logged, never fatal.
 	_ = forEachHeld(s.Reservations, func(h domain.HeldReservation) error {
 		if err := o.inventory.Extend(ctx, h.ID); err != nil {
 			o.logger.WarnContext(ctx, "extend reservation failed",

@@ -1,10 +1,12 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,6 +60,7 @@ type fakeInventory struct {
 	reserveKeys           []string
 	reserveErr            map[string]error
 	commitErr, releaseErr error
+	extendErr             error
 	commits, releases     []string
 	extends               map[string]int
 }
@@ -85,7 +88,7 @@ func (f *fakeInventory) Extend(_ context.Context, id string) error {
 		f.extends = map[string]int{}
 	}
 	f.extends[id]++
-	return nil
+	return f.extendErr
 }
 
 type answer struct {
@@ -294,6 +297,28 @@ func TestASupersededRecordStopsTheStep(t *testing.T) {
 
 // TestEachCallErrorMapsToItsOutcome runs one step whose call fails and checks
 // the saga the recorded outcome produced.
+func TestAFailingExtendIsLoggedAndTheChargeStillSent(t *testing.T) {
+	store, inv := newSagaFake(), &fakeInventory{extendErr: errNetwork}
+	store.order.Status = domain.StatusAwaitingReconciliation
+	store.saga.Step = domain.StepAwaitPayment
+	store.saga.Reservations = []domain.HeldReservation{{SKU: "a", ID: "res_a"}}
+	pay := &fakePayments{answers: []answer{{outcome: domain.OutcomePaymentSucceeded}}}
+	var logs bytes.Buffer
+	now := func() time.Time { return time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC) }
+	o := app.NewOrchestrator(store, store, inv, pay, testPolicy, now, slog.New(slog.NewTextHandler(&logs, nil)))
+
+	if err := o.Step(context.Background(), store.saga); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+
+	if len(pay.requests) != 1 {
+		t.Fatalf("charges = %d, want 1", len(pay.requests))
+	}
+	if !strings.Contains(logs.String(), "extend reservation failed") {
+		t.Fatalf("log = %q, want an extend failure", logs.String())
+	}
+}
+
 func TestEachCallErrorMapsToItsOutcome(t *testing.T) {
 	held := []domain.HeldReservation{{SKU: "a", ID: "res_a"}, {SKU: "b", ID: "res_b"}}
 	cases := []struct {
