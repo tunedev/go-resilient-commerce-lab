@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/tunedev/go-resilient-commerce-lab/internal/idempotency"
 	"github.com/tunedev/go-resilient-commerce-lab/internal/outbox"
@@ -36,21 +37,22 @@ type OrderCreatedPayload struct {
 	Items           []domain.Item `json:"items"`
 }
 
-// CreateOrder creates an order in the pending state.
+// CreateOrder creates an order in the pending state together with its running saga.
 type CreateOrder struct {
-	store  OrderStore
-	pricer Pricer
-	newID  func() string
+	store     OrderStore
+	pricer    Pricer
+	newID     func() string
+	newSagaID func() string
 }
 
 // NewCreateOrder builds the use case.
-func NewCreateOrder(store OrderStore, pricer Pricer, newID func() string) *CreateOrder {
-	return &CreateOrder{store: store, pricer: pricer, newID: newID}
+func NewCreateOrder(store OrderStore, pricer Pricer, newID, newSagaID func() string) *CreateOrder {
+	return &CreateOrder{store: store, pricer: pricer, newID: newID, newSagaID: newSagaID}
 }
 
 // Execute validates, prices and persists the order together with its
-// OrderCreated event and, when idempotencyKey is not empty, the completion of
-// that key. The saga advances the order asynchronously from Epic D onwards.
+// OrderCreated event, its saga and, when idempotencyKey is not empty, the
+// completion of that key. The saga advances the order asynchronously.
 func (uc *CreateOrder) Execute(ctx context.Context, cmd CreateOrderCommand, idempotencyKey string) (CreateOrderResult, error) {
 	if err := domain.Validate(cmd.CustomerID, cmd.PaymentMethodID, cmd.Items); err != nil {
 		return CreateOrderResult{}, err
@@ -108,7 +110,7 @@ func (uc *CreateOrder) Execute(ctx context.Context, cmd CreateOrderCommand, idem
 		}
 	}
 
-	if err := uc.store.CreateOrder(ctx, order, []outbox.Event{event}, completion); err != nil {
+	if err := uc.store.CreateOrder(ctx, order, domain.NewSaga(uc.newSagaID(), order.ID, time.Now()), []outbox.Event{event}, completion); err != nil {
 		return CreateOrderResult{}, err
 	}
 	return result, nil

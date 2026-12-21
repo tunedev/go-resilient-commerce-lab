@@ -20,7 +20,7 @@ type stubStore struct {
 	getErr  error
 }
 
-func (s *stubStore) CreateOrder(_ context.Context, o domain.Order, _ []outbox.Event, _ *idempotency.Completion) error {
+func (s *stubStore) CreateOrder(_ context.Context, o domain.Order, _ domain.Saga, _ []outbox.Event, _ *idempotency.Completion) error {
 	s.created = o
 	return nil
 }
@@ -49,7 +49,7 @@ func (p stubPricer) Currency() string { return "NGN" }
 
 func newMux(store app.OrderStore, pricer app.Pricer) *http.ServeMux {
 	handler := orderhttp.NewHandler(
-		app.NewCreateOrder(store, pricer, func() string { return "ord_test" }),
+		app.NewCreateOrder(store, pricer, func() string { return "ord_test" }, func() string { return "saga_test" }),
 		app.NewGetOrder(store),
 	)
 	mux := http.NewServeMux()

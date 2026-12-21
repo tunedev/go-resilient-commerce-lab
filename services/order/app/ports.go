@@ -16,10 +16,10 @@ var ErrUnknownSKU = errors.New("unknown sku")
 
 // OrderStore persists orders.
 type OrderStore interface {
-	// CreateOrder writes the order, its items, the outbox events and, when
-	// completion is not nil, the idempotency completion, in one transaction.
+	// CreateOrder writes the order, its items, its saga, the outbox events and,
+	// when completion is not nil, the idempotency completion, in one transaction.
 	// Either all of them exist afterwards or none of them do.
-	CreateOrder(ctx context.Context, order domain.Order, events []outbox.Event, completion *idempotency.Completion) error
+	CreateOrder(ctx context.Context, order domain.Order, saga domain.Saga, events []outbox.Event, completion *idempotency.Completion) error
 
 	// GetOrder returns the order, or domain.ErrOrderNotFound.
 	GetOrder(ctx context.Context, id string) (domain.Order, error)

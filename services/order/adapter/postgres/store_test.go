@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -36,6 +37,10 @@ func sampleOrder() domain.Order {
 	}
 }
 
+func sampleSaga(id, orderID string) domain.Saga {
+	return domain.NewSaga(id, orderID, time.Now())
+}
+
 func TestCreateOrderWritesOrderItemsOutboxAndCompletionAtomically(t *testing.T) {
 	ctx, pool, store := newStore(t)
 
@@ -48,7 +53,7 @@ func TestCreateOrderWritesOrderItemsOutboxAndCompletionAtomically(t *testing.T) 
 		t.Fatalf("NewEvent: %v", err)
 	}
 
-	err = store.CreateOrder(ctx, sampleOrder(), []outbox.Event{event}, &idempotency.Completion{
+	err = store.CreateOrder(ctx, sampleOrder(), sampleSaga("saga_1", "ord_1"), []outbox.Event{event}, &idempotency.Completion{
 		Key: "key-1", ResourceType: "order", ResourceID: "ord_1",
 		StatusCode: http.StatusAccepted, ResponseBody: []byte(`{"order_id":"ord_1"}`),
 	})
@@ -62,6 +67,42 @@ func TestCreateOrderWritesOrderItemsOutboxAndCompletionAtomically(t *testing.T) 
 	assertCount(t, ctx, pool, `SELECT count(*) FROM idempotency_keys WHERE state = 'completed'`, 1)
 }
 
+func TestCreateOrderWritesTheSagaAtomically(t *testing.T) {
+	ctx, pool, store := newStore(t)
+
+	if err := store.CreateOrder(ctx, sampleOrder(), sampleSaga("saga_1", "ord_1"), nil, nil); err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+
+	assertCount(t, ctx, pool, `SELECT count(*) FROM order_sagas
+ WHERE order_id = 'ord_1' AND status = 'running' AND current_step = 'reserve_inventory'
+   AND compensation_cause IS NULL AND next_attempt_at <= now()`, 1)
+}
+
+func TestCreateOrderRollsBackTheOrderWhenTheSagaInsertFails(t *testing.T) {
+	ctx, pool, store := newStore(t)
+
+	if err := store.CreateOrder(ctx, sampleOrder(), sampleSaga("saga_x", "ord_1"), nil, nil); err != nil {
+		t.Fatalf("CreateOrder A: %v", err)
+	}
+
+	event, err := outbox.NewEvent("order", "ord_2", "OrderCreated", map[string]string{"order_id": "ord_2"})
+	if err != nil {
+		t.Fatalf("NewEvent: %v", err)
+	}
+	orderB := sampleOrder()
+	orderB.ID = "ord_2"
+
+	err = store.CreateOrder(ctx, orderB, sampleSaga("saga_x", "ord_2"), []outbox.Event{event}, nil)
+	if err == nil {
+		t.Fatal("CreateOrder B succeeded with a duplicate saga id")
+	}
+
+	assertCount(t, ctx, pool, `SELECT count(*) FROM orders WHERE id = 'ord_2'`, 0)
+	assertCount(t, ctx, pool, `SELECT count(*) FROM order_items WHERE order_id = 'ord_2'`, 0)
+	assertCount(t, ctx, pool, `SELECT count(*) FROM outbox_events WHERE aggregate_id = 'ord_2'`, 0)
+}
+
 func TestCreateOrderRollsBackEverythingWhenCompletionFails(t *testing.T) {
 	ctx, pool, store := newStore(t)
 
@@ -71,7 +112,7 @@ func TestCreateOrderRollsBackEverythingWhenCompletionFails(t *testing.T) {
 	}
 
 	// The key was never claimed, so Complete fails and must take the order with it.
-	err = store.CreateOrder(ctx, sampleOrder(), []outbox.Event{event}, &idempotency.Completion{
+	err = store.CreateOrder(ctx, sampleOrder(), sampleSaga("saga_1", "ord_1"), []outbox.Event{event}, &idempotency.Completion{
 		Key: "never-claimed", ResourceType: "order", ResourceID: "ord_1",
 		StatusCode: http.StatusAccepted, ResponseBody: []byte(`{}`),
 	})
@@ -82,12 +123,13 @@ func TestCreateOrderRollsBackEverythingWhenCompletionFails(t *testing.T) {
 	assertCount(t, ctx, pool, `SELECT count(*) FROM orders`, 0)
 	assertCount(t, ctx, pool, `SELECT count(*) FROM order_items`, 0)
 	assertCount(t, ctx, pool, `SELECT count(*) FROM outbox_events`, 0)
+	assertCount(t, ctx, pool, `SELECT count(*) FROM order_sagas`, 0)
 }
 
 func TestGetOrderReturnsItems(t *testing.T) {
 	ctx, _, store := newStore(t)
 
-	if err := store.CreateOrder(ctx, sampleOrder(), nil, nil); err != nil {
+	if err := store.CreateOrder(ctx, sampleOrder(), sampleSaga("saga_1", "ord_1"), nil, nil); err != nil {
 		t.Fatalf("CreateOrder: %v", err)
 	}
 

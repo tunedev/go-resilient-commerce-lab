@@ -33,7 +33,7 @@ func newRegisteredMux(t *testing.T) *http.ServeMux {
 
 	store := orderpg.NewStore(pool)
 	handler := orderhttp.NewHandler(
-		app.NewCreateOrder(store, pricing.NewStatic(), func() string { return "ord_" + uuid.NewString() }),
+		app.NewCreateOrder(store, pricing.NewStatic(), func() string { return "ord_" + uuid.NewString() }, func() string { return "saga_" + uuid.NewString() }),
 		app.NewGetOrder(store),
 	)
 

@@ -25,9 +25,9 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
-// CreateOrder writes the order, its items, the outbox events and the
+// CreateOrder writes the order, its items, its saga, the outbox events and the
 // idempotency completion in one transaction.
-func (s *Store) CreateOrder(ctx context.Context, order domain.Order, events []outbox.Event, completion *idempotency.Completion) error {
+func (s *Store) CreateOrder(ctx context.Context, order domain.Order, saga domain.Saga, events []outbox.Event, completion *idempotency.Completion) error {
 	return infrapg.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		const insertOrder = `
 INSERT INTO orders (id, customer_id, status, total_amount, currency, payment_method_id)
@@ -48,6 +48,10 @@ INSERT INTO order_items (order_id, sku, quantity, unit_price) VALUES ($1, $2, $3
 			}
 		}
 
+		if err := insertSaga(ctx, tx, saga); err != nil {
+			return err
+		}
+
 		if err := outbox.Append(ctx, tx, events...); err != nil {
 			return err
 		}
@@ -59,6 +63,20 @@ INSERT INTO order_items (order_id, sku, quantity, unit_price) VALUES ($1, $2, $3
 		}
 		return nil
 	})
+}
+
+func insertSaga(ctx context.Context, tx pgx.Tx, saga domain.Saga) error {
+	const q = `
+INSERT INTO order_sagas (id, order_id, current_step, status, compensation_cause,
+                         retry_count, version, next_attempt_at, step_started_at)
+VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9)`
+
+	_, err := tx.Exec(ctx, q, saga.ID, saga.OrderID, saga.Step, saga.Status, saga.Cause.String(),
+		saga.RetryCount, saga.Version, saga.NextAttemptAt, saga.StepStartedAt)
+	if err != nil {
+		return fmt.Errorf("order: insert saga %s: %w", saga.ID, err)
+	}
+	return nil
 }
 
 // GetOrder returns the order with its items.
