@@ -82,13 +82,15 @@ VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9)`
 // GetOrder returns the order with its items.
 func (s *Store) GetOrder(ctx context.Context, id string) (domain.Order, error) {
 	const selectOrder = `
-SELECT id, customer_id, status, total_amount, currency, payment_method_id, created_at, updated_at
-  FROM orders WHERE id = $1`
+SELECT o.id, o.customer_id, o.status, o.total_amount, o.currency, o.payment_method_id,
+       coalesce(s.id, ''), o.created_at, o.updated_at
+  FROM orders o LEFT JOIN order_sagas s ON s.order_id = o.id
+ WHERE o.id = $1`
 
 	var o domain.Order
 	err := s.pool.QueryRow(ctx, selectOrder, id).Scan(
 		&o.ID, &o.CustomerID, &o.Status, &o.TotalAmount,
-		&o.Currency, &o.PaymentMethodID, &o.CreatedAt, &o.UpdatedAt,
+		&o.Currency, &o.PaymentMethodID, &o.SagaID, &o.CreatedAt, &o.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, domain.ErrOrderNotFound

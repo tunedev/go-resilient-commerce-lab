@@ -18,6 +18,7 @@ type scenario struct {
 type environment struct {
 	orderBaseURL     string
 	inventoryBaseURL string
+	providerBaseURL  string
 	jaegerURL        string
 }
 

@@ -97,6 +97,7 @@ type Order struct {
 	TotalAmount     int64
 	Currency        string
 	PaymentMethodID string
+	SagaID          string
 	Items           []Item
 	CreatedAt       time.Time
 	UpdatedAt       time.Time

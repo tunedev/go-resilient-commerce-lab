@@ -143,6 +143,9 @@ func TestGetOrderReturnsItems(t *testing.T) {
 	if got.Status != domain.StatusPending {
 		t.Errorf("Status = %q", got.Status)
 	}
+	if got.SagaID != "saga_1" {
+		t.Errorf("SagaID = %q, want saga_1", got.SagaID)
+	}
 }
 
 func TestGetOrderNotFound(t *testing.T) {
