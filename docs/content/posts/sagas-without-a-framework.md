@@ -293,7 +293,9 @@ path; the timer stays, because it covers the case where an event never arrives.
 
 **Every outbound call is synchronous, inside the sweep.** A multi-item order
 calls inventory once per item, each under a ten second command timeout, inside a
-thirty second lease. A large enough order can outlive its lease. The derived
+thirty second lease. A large enough order, or a large enough batch, can outlive
+its lease: `ClaimDue` leases up to `SAGA_BATCH_SIZE` sagas under one lease and
+steps them in turn. The derived
 keys make that safe rather than impossible, and I have left it there.
 
 **`manual_review` stops the saga and releases nothing.** A saga that escalates
@@ -360,7 +362,7 @@ really overlap. Then the guards come out one at a time:
 | Mutation | Result |
 |---|---|
 | Drop `AND version = $2` | the two version tests fail, output above |
-| Drop `AND status = ANY($3)` from the order update | the trigger catches it instead: `ERROR: illegal order status transition awaiting_reconciliation -> cancelled (SQLSTATE 23514), want ErrIllegalTransition` |
+| Replace `AND status = ANY($3)` in the order update with `AND $3::text[] IS NOT NULL`, since deleting it leaves `$3` untyped | the trigger catches it instead: `ERROR: illegal order status transition awaiting_reconciliation -> cancelled (SQLSTATE 23514), want ErrIllegalTransition` |
 | Claim with a plain `SELECT ... FOR UPDATE SKIP LOCKED`, no lease | `claimed 200 ids, 12 unique, want 20 and 20` |
 | Keep the lease `UPDATE`, drop the row lock entirely | failed 3 runs of 3: `claimed 30 ids, 20 unique`, `30, 20`, `35, 20` |
 | Drop `status = 'running' AND` from the claim | `claimed [saga_1], want none` |

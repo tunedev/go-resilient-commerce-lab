@@ -128,7 +128,7 @@ The test that pins this is a table of the things that must not compensate, from
 both payment steps: unknown, transient, transient past the cap, and rejected.
 Route `start_payment` plus `PaymentUnknown` to `Compensate(s,
 CausePaymentDeclined, now)` -- the exact mistake the type cannot see -- and it
-compiles, and two tests fail:
+compiles, and both the transition table test and the unknown-payment walk fail:
 
 ```
 --- FAIL: TestAdvance
@@ -314,8 +314,8 @@ not do is the thing this post is about: the saga never released anything.
 
 The end-to-end file runs the real order, inventory, payment and mock provider
 handlers on `httptest` servers over one Postgres container with three databases,
-and the test drives the saga sweeper and the payment reconciler by hand. Three
-of its tests are about this rule:
+and the test drives the saga sweeper and the payment reconciler by hand. These
+tests are about this rule:
 
 - **`TestATimeoutThatChargedConfirmsAndNeverReleases`.** `pm_timeout_charged`:
   the order sits in `awaiting_reconciliation` for three extra sweeps with the

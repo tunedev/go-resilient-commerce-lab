@@ -242,8 +242,10 @@ compensation:
   payment failed      -> release reservations -> cancel order
   payment unknown     -> DO NOT compensate. Park in awaiting_reconciliation,
                          extend reservation TTL, let the reconciler decide.
+  payment manual      -> manual_review
   step timeout        -> retry with backoff; after cap -> manual_review
   step rejected (4xx) -> manual_review
+  release_inventory   -> retries with backoff and no cap; never manual_review
 ```
 
 The stored steps are `reserve_inventory`, `start_payment`, `await_payment`,
@@ -257,9 +259,11 @@ Order statuses: `pending`, `inventory_reserved`, `payment_pending`,
 `payment_succeeded`, `payment_failed`, `confirmed`, `cancelled`, `expired`,
 `awaiting_reconciliation`, `manual_review`.
 
-`pending`, `inventory_reserved` and `payment_pending` each have an edge to
-`manual_review`, taken when a step exceeds its retry cap or is rejected with a
-non-retryable `4xx`. `awaiting_reconciliation` has no edge to `cancelled`.
+Every non-terminal status except `payment_failed` has an edge to
+`manual_review`, taken when a step exceeds its retry cap, is rejected with a
+non-retryable `4xx`, or the payment service answers `manual_review`
+(`PaymentManual`). Compensation (`release_inventory`) retries without a cap, so
+it never takes that edge. `awaiting_reconciliation` has no edge to `cancelled`.
 `manual_review` stops the saga and releases nothing; inventory's expiry sweeper
 returns any stock it held.
 
@@ -354,9 +358,14 @@ compensation path — is enforced at four layers, roughly thirty lines in total:
 | Layer | Mechanism |
 |---|---|
 | Compile time | `FailureCause` is a struct with an unexported field; only `CauseReservationFailed` and `CausePaymentDeclined` exist as package-level values, so no caller can construct an unknown cause. The zero value is still constructible, and `Compensate` rejects it at runtime |
-| Runtime | The transition function returns an error on any illegal edge |
-| Database | A `BEFORE UPDATE OF status` trigger on `orders` checks `(OLD.status, NEW.status)` against an `order_status_edges` table kept equal to the domain's edges, and raises `check_violation`; it catches manual SQL too |
+| Runtime | The order status transition function returns an error on any illegal edge; there is no edge from `payment_pending` or `awaiting_reconciliation` to `cancelled` |
+| Database | A `BEFORE UPDATE OF status` trigger on `orders` checks `(OLD.status, NEW.status)` against an `order_status_edges` table kept equal to the domain's edges, and raises `check_violation`; it guards the same order status edges against manual SQL too |
 | Test | An exhaustive walk of every reachable saga state asserting that every transition into `release_inventory` is caused by `InventoryReservationFailed` or `PaymentFailed`, and that none from an order in `payment_pending` or `awaiting_reconciliation` enters it unless it is `PaymentFailed` |
+
+The runtime and database layers protect order status edges, not the release
+call. The release itself is guarded by the `FailureCause` type, by `Advance`,
+which enters `release_inventory` only through `Compensate`, and by the
+exhaustive walk.
 
 The compile-time layer is an approximation. Go has no sum types, so this is a
 workaround for a missing language feature and the accompanying post says so
