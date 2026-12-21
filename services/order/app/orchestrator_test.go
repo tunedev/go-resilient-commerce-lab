@@ -295,8 +295,6 @@ func TestASupersededRecordStopsTheStep(t *testing.T) {
 	}
 }
 
-// TestEachCallErrorMapsToItsOutcome runs one step whose call fails and checks
-// the saga the recorded outcome produced.
 func TestAFailingExtendIsLoggedAndTheChargeStillSent(t *testing.T) {
 	store, inv := newSagaFake(), &fakeInventory{extendErr: errNetwork}
 	store.order.Status = domain.StatusAwaitingReconciliation
@@ -319,6 +317,8 @@ func TestAFailingExtendIsLoggedAndTheChargeStillSent(t *testing.T) {
 	}
 }
 
+// TestEachCallErrorMapsToItsOutcome runs one step whose call fails and checks
+// the saga the recorded outcome produced.
 func TestEachCallErrorMapsToItsOutcome(t *testing.T) {
 	held := []domain.HeldReservation{{SKU: "a", ID: "res_a"}, {SKU: "b", ID: "res_b"}}
 	cases := []struct {

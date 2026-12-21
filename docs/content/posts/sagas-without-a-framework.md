@@ -361,7 +361,7 @@ really overlap. Then the guards come out one at a time:
 
 | Mutation | Result |
 |---|---|
-| Drop `AND version = $2` | the two version tests fail, output above |
+| Drop `AND version = $2` | the version tests fail, output above |
 | Replace `AND status = ANY($3)` in the order update with `AND $3::text[] IS NOT NULL`, since deleting it leaves `$3` untyped | the trigger catches it instead: `ERROR: illegal order status transition awaiting_reconciliation -> cancelled (SQLSTATE 23514), want ErrIllegalTransition` |
 | Claim with a plain `SELECT ... FOR UPDATE SKIP LOCKED`, no lease | `claimed 200 ids, 12 unique, want 20 and 20` |
 | Keep the lease `UPDATE`, drop the row lock entirely | failed 3 runs of 3: `claimed 30 ids, 20 unique`, `30, 20`, `35, 20` |
