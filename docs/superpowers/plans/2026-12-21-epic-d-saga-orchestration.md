@@ -66,7 +66,7 @@ Spec section 13 lists "event-driven advance" in Epic D's row. Task 14 corrects i
 
 **New order edges.** `pending`, `inventory_reserved` and `payment_pending` gain an edge to `manual_review`, for a step that exhausts its retries or is rejected with a non-retryable `4xx`. Nothing else changes in the table; `awaiting_reconciliation -> cancelled` stays absent.
 
-**Retry classification is minimal and local.** Inventory `409 insufficient_stock` and payment `failed` are definitive failures. Any other `4xx` is `Rejected` and goes straight to `manual_review`. Everything else, `5xx`, timeouts and transport errors, is `Transient`: retried with `base << retry_count` capped backoff, no jitter, then `manual_review` past `SAGA_MAX_RETRIES`. Polling an unknown payment does not consume retries. `release_inventory` retries without a cap, because a compensation that gives up leaks stock; a stuck one is visible on the age gauge (Task 12). Jitter and the breaker are Epic F.
+**Retry classification is minimal and local.** Inventory `409 insufficient_stock` and payment `failed` are definitive failures. Any other `4xx` is `Rejected` and goes straight to `manual_review`. Everything else, `5xx`, timeouts and transport errors, is `Transient`: retried with `base << retry_count` capped backoff with equal jitter (half the delay fixed, half random), then `manual_review` past `SAGA_MAX_RETRIES`. Jitter stops sagas that failed together from retrying together. Polling an unknown payment does not consume retries. `release_inventory` retries without a cap, because a compensation that gives up leaks stock; a stuck one is visible on the age gauge (Task 12). The breaker is Epic F.
 
 **Multi-item orders.** Each item is reserved under `saga_id:reserve_inventory:<sku>`. A pass stops at the first non-success. `InventoryReservationFailed` is only declared when every earlier item in the pass is held, and compensation releases exactly those. A transient error retries the whole pass; held items replay under their keys.
 
@@ -254,6 +254,7 @@ type RetryPolicy struct {
 	BaseBackoff  time.Duration
 	MaxBackoff   time.Duration
 	PollInterval time.Duration
+	Jitter       func(time.Duration) time.Duration // applied to the capped backoff; identity in tests
 }
 
 type Transition struct {
@@ -289,7 +290,7 @@ New sentinels in `errors.go`: `ErrNoCause`, `ErrIllegalSagaResult`.
 | `confirm_order` | `Committed` | `payment_succeeded -> confirmed`, `OrderConfirmed` | status `completed` |
 | `confirm_order` | `CommitRefused` | `-> manual_review`, `OrderManualReviewRequired` | status `manual_review`, `LastError = r.Detail` |
 | `release_inventory` | `Released` | `-> cancelled`, `OrderCancelled` | status `compensated` |
-| any but `release_inventory` | `Transient` | unchanged, or `-> manual_review` + event once `RetryCount+1 > MaxRetries` | `RetryCount+1`, `NextAttemptAt = now + min(Base << RetryCount, Max)`, `LastError = r.Detail` |
+| any but `release_inventory` | `Transient` | unchanged, or `-> manual_review` + event once `RetryCount+1 > MaxRetries` | `RetryCount+1`, `NextAttemptAt = now + Jitter(min(Base << RetryCount, Max))`, `LastError = r.Detail` |
 | `release_inventory` | `Transient` | unchanged | as above, never escalates |
 | any but `release_inventory` | `Rejected` | `-> manual_review`, `OrderManualReviewRequired` | status `manual_review`, `LastError = r.Detail` |
 
@@ -301,7 +302,9 @@ Advancing a saga whose status is not `running` returns `ErrIllegalSagaResult`.
 
 `TestAdvanceRejectsResultsOutsideTheTable` — at least: `PaymentUnknown` in `confirm_order`, `Released` in `reserve_inventory`, `Reserved` in `await_payment`, any outcome on a `completed` saga.
 
-`TestBackoffDoublesAndCaps` — `RetryCount` 0..5 gives 1s, 2s, 4s, 8s, 8s, 8s.
+`TestBackoffDoublesAndCaps` — with identity `Jitter`, `RetryCount` 0..5 gives 1s, 2s, 4s, 8s, 8s, 8s.
+
+`TestEqualJitterStaysInRange` — `EqualJitter(d)` over 1000 draws stays in `[d/2, d]` and is not constant. `EqualJitter` lives in `domain` and takes its randomness from `math/rand/v2`; `cmd/order` wires it into `RetryPolicy`.
 
 `TestTransientPastTheCapEscalatesExceptInCompensation` — `reserve_inventory` at `RetryCount = 3` escalates; `release_inventory` at `RetryCount = 30` does not.
 
@@ -1030,7 +1033,7 @@ Write both from what happened building Tasks 1-13, not from this plan. Where the
 
 **Claims you must not make:**
 - No broker exists. Events still go to a sink that logs. Do not describe the saga as consuming events; it reads synchronous answers shaped like them. Epic E adds the transport.
-- No jitter, no breaker, no retry classification beyond the table in this plan. Epic F.
+- No breaker, no retry classification beyond the table in this plan. Epic F.
 - No per-query database spans. Epic G.
 - No counts of tests, reviews or commits.
 - Do not say the reservation can never lapse while payment is unknown. It can; 5.9 is kept on purpose.
