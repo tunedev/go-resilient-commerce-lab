@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,6 +151,35 @@ func TestLoadRejectsMalformedSagaSetting(t *testing.T) {
 				t.Fatalf("Load accepted a malformed %s, want error", key)
 			}
 		})
+	}
+}
+
+func TestLoadRejectsOutOfRangeValues(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"RECONCILE_AGE_CAP", "0s"},
+		{"SAGA_LEASE", "-1s"},
+		{"SAGA_BATCH_SIZE", "0"},
+		{"SAGA_MAX_RETRIES", "-1"},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			t.Setenv("DATABASE_DSN", "postgres://localhost/orders")
+			t.Setenv(tc.key, tc.value)
+
+			_, err := config.Load("order")
+			if err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("Load error = %v, want one naming %s", err, tc.key)
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsZeroMaxRetries(t *testing.T) {
+	t.Setenv("DATABASE_DSN", "postgres://localhost/orders")
+	t.Setenv("SAGA_MAX_RETRIES", "0")
+
+	cfg, err := config.Load("order")
+	if err != nil || cfg.SagaMaxRetries != 0 {
+		t.Fatalf("Load = %d, %v, want 0 and nil", cfg.SagaMaxRetries, err)
 	}
 }
 

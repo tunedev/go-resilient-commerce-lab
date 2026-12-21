@@ -123,10 +123,10 @@ func loadSaga(cfg *Config) error {
 			return err
 		}
 	}
-	if cfg.SagaMaxRetries, err = parseInt("SAGA_MAX_RETRIES", 5); err != nil {
+	if cfg.SagaMaxRetries, err = parseInt("SAGA_MAX_RETRIES", 5, 0); err != nil {
 		return err
 	}
-	cfg.SagaBatchSize, err = parseInt("SAGA_BATCH_SIZE", 10)
+	cfg.SagaBatchSize, err = parseInt("SAGA_BATCH_SIZE", 10, 1)
 	return err
 }
 
@@ -137,6 +137,7 @@ func env(key, fallback string) string {
 	return fallback
 }
 
+// parseDuration reads a positive duration.
 func parseDuration(key string, fallback time.Duration) (time.Duration, error) {
 	raw, ok := os.LookupEnv(key)
 	if !ok || raw == "" {
@@ -146,10 +147,14 @@ func parseDuration(key string, fallback time.Duration) (time.Duration, error) {
 	if err != nil {
 		return 0, fmt.Errorf("config: %s: %w", key, err)
 	}
+	if d <= 0 {
+		return 0, fmt.Errorf("config: %s: %s is not positive", key, raw)
+	}
 	return d, nil
 }
 
-func parseInt(key string, fallback int) (int, error) {
+// parseInt reads an integer of at least minimum.
+func parseInt(key string, fallback, minimum int) (int, error) {
 	raw, ok := os.LookupEnv(key)
 	if !ok || raw == "" {
 		return fallback, nil
@@ -157,6 +162,9 @@ func parseInt(key string, fallback int) (int, error) {
 	n, err := strconv.Atoi(raw)
 	if err != nil {
 		return 0, fmt.Errorf("config: %s: %w", key, err)
+	}
+	if n < minimum {
+		return 0, fmt.Errorf("config: %s: %d is below %d", key, n, minimum)
 	}
 	return n, nil
 }
