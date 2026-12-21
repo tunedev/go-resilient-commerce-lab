@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -22,6 +23,10 @@ const pgUniqueViolation = "23505"
 // idempotencyKeyConstraint is the auto-generated name of the UNIQUE
 // constraint on inventory_reservations.idempotency_key.
 const idempotencyKeyConstraint = "inventory_reservations_idempotency_key_key"
+
+// errAlreadyInState reports that a reservation is already in the status a
+// transition asked for, so the caller skips the stock update and the event.
+var errAlreadyInState = errors.New("reservation already in target state")
 
 // Store is the InventoryStore implementation.
 type Store struct {
@@ -89,11 +94,16 @@ SELECT id, order_id, sku, quantity, status, expires_at, idempotency_key, created
 }
 
 // Commit moves the reservation's quantity out of reserved_quantity, guarding
-// the status transition in the same WHERE clause as the domain state machine.
+// the status transition in the UPDATE's WHERE clause. An already committed
+// reservation is returned with no stock change and no event.
 func (s *Store) Commit(ctx context.Context, id string, events []outbox.Event) (domain.Reservation, error) {
 	var result domain.Reservation
 	err := infrapg.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		r, err := s.transitionReservation(ctx, tx, id, domain.StatusCommitted)
+		if errors.Is(err, errAlreadyInState) {
+			result = r
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -118,13 +128,18 @@ UPDATE inventory_items
 	return result, err
 }
 
-// Release returns the reservation's quantity to available_quantity. A
-// reservation not currently in the reserved state fails the same WHERE guard
-// as Commit, so a committed reservation cannot be released.
+// Release returns the reservation's quantity to available_quantity. An
+// already released reservation is returned with no stock change and no
+// event. Any other non-reserved status fails the same WHERE guard as Commit,
+// so a committed reservation cannot be released.
 func (s *Store) Release(ctx context.Context, id string, events []outbox.Event) (domain.Reservation, error) {
 	var result domain.Reservation
 	err := infrapg.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		r, err := s.transitionReservation(ctx, tx, id, domain.StatusReleased)
+		if errors.Is(err, errAlreadyInState) {
+			result = r
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -151,9 +166,7 @@ UPDATE inventory_items
 }
 
 // transitionReservation moves the reservation to next, guarding the edge in
-// the WHERE clause. No rows returned is ambiguous between the id not existing
-// and the reservation being in some other status, so it is resolved by a
-// follow-up read rather than assumed.
+// the WHERE clause. No rows returned is resolved by classifyMissingTransition.
 func (s *Store) transitionReservation(ctx context.Context, tx pgx.Tx, id string, next domain.Status) (domain.Reservation, error) {
 	const update = `
 UPDATE inventory_reservations
@@ -163,7 +176,7 @@ RETURNING id, order_id, sku, quantity, status, expires_at, idempotency_key, crea
 
 	r, err := scanReservation(tx.QueryRow(ctx, update, id, next))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.Reservation{}, classifyMissingTransition(ctx, tx, id, next)
+		return classifyMissingTransition(ctx, tx, id, next)
 	}
 	if err != nil {
 		return domain.Reservation{}, fmt.Errorf("inventory: transition reservation %s to %s: %w", id, next, err)
@@ -171,18 +184,72 @@ RETURNING id, order_id, sku, quantity, status, expires_at, idempotency_key, crea
 	return r, nil
 }
 
-// classifyMissingTransition distinguishes a missing reservation from one that
-// exists but cannot legally move to next.
-func classifyMissingTransition(ctx context.Context, tx pgx.Tx, id string, next domain.Status) error {
-	var status domain.Status
-	err := tx.QueryRow(ctx, `SELECT status FROM inventory_reservations WHERE id = $1`, id).Scan(&status)
+// classifyMissingTransition reads the reservation a guarded UPDATE missed. It
+// returns domain.ErrReservationNotFound when none exists, the reservation with
+// errAlreadyInState when its status is already next, and
+// domain.ErrIllegalTransition otherwise.
+func classifyMissingTransition(ctx context.Context, tx pgx.Tx, id string, next domain.Status) (domain.Reservation, error) {
+	const query = `
+SELECT id, order_id, sku, quantity, status, expires_at, idempotency_key, created_at, updated_at
+  FROM inventory_reservations
+ WHERE id = $1`
+
+	r, err := scanReservation(tx.QueryRow(ctx, query, id))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.ErrReservationNotFound
+		return domain.Reservation{}, domain.ErrReservationNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("inventory: read reservation %s status: %w", id, err)
+		return domain.Reservation{}, fmt.Errorf("inventory: read reservation %s: %w", id, err)
 	}
-	return fmt.Errorf("%w: %s -> %s", domain.ErrIllegalTransition, status, next)
+	if r.Status == next {
+		return r, errAlreadyInState
+	}
+	return domain.Reservation{}, fmt.Errorf("%w: %s -> %s", domain.ErrIllegalTransition, r.Status, next)
+}
+
+// Extend moves a reserved reservation's expires_at to now + ttl, never
+// earlier than its current value. The status guard in the WHERE clause
+// refuses any reservation that is no longer reserved.
+func (s *Store) Extend(ctx context.Context, id string, ttl time.Duration) (domain.Reservation, error) {
+	var result domain.Reservation
+	err := infrapg.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		const update = `
+UPDATE inventory_reservations
+   SET expires_at = GREATEST(expires_at, now() + $2::interval), updated_at = now()
+ WHERE id = $1 AND status = 'reserved'
+RETURNING id, order_id, sku, quantity, status, expires_at, idempotency_key, created_at, updated_at`
+
+		r, err := scanReservation(tx.QueryRow(ctx, update, id, ttl.String()))
+		if errors.Is(err, pgx.ErrNoRows) {
+			_, err = classifyMissingTransition(ctx, tx, id, domain.StatusReserved)
+			return err
+		}
+		if err != nil {
+			return fmt.Errorf("inventory: extend reservation %s: %w", id, err)
+		}
+		result = r
+		return nil
+	})
+	return result, err
+}
+
+// GetItem returns the stock record for sku.
+func (s *Store) GetItem(ctx context.Context, sku string) (domain.Item, error) {
+	const query = `
+SELECT sku, available_quantity, reserved_quantity, version
+  FROM inventory_items
+ WHERE sku = $1`
+
+	var item domain.Item
+	err := s.pool.QueryRow(ctx, query, sku).Scan(
+		&item.SKU, &item.AvailableQuantity, &item.ReservedQuantity, &item.Version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Item{}, domain.ErrItemNotFound
+	}
+	if err != nil {
+		return domain.Item{}, fmt.Errorf("inventory: get item %s: %w", sku, err)
+	}
+	return item, nil
 }
 
 // SetStock upserts sku's available quantity as an absolute value; it never

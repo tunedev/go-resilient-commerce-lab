@@ -37,7 +37,7 @@ func newRegisteredMux(t *testing.T) (*http.ServeMux, *pgxpool.Pool) {
 	store := inventorypg.NewStore(pool)
 	handler := inventoryhttp.NewHandler(
 		app.NewReserve(store, time.Hour, func() string { return "resv_" + uuid.NewString() }),
-		app.NewManage(store),
+		app.NewManage(store, time.Hour),
 	)
 
 	mux := http.NewServeMux()

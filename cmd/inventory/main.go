@@ -71,7 +71,7 @@ func run() error {
 	store := inventorypg.NewStore(pool)
 	handler := inventoryhttp.NewHandler(
 		app.NewReserve(store, cfg.ReservationTTL, func() string { return "res_" + uuid.NewString() }),
-		app.NewManage(store),
+		app.NewManage(store, cfg.ReservationTTL),
 	)
 
 	mux := http.NewServeMux()

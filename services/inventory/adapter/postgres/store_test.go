@@ -485,3 +485,142 @@ func TestReserveIsSafeUnderConcurrentOverlappingRequests(t *testing.T) {
 	}
 	assertCount(t, ctx, pool, `SELECT count(*) FROM inventory_reservations WHERE status = 'reserved'`, stock)
 }
+
+func newEvent(t *testing.T, id, eventType string) []outbox.Event {
+	t.Helper()
+	event, err := outbox.NewEvent("reservation", id, eventType, map[string]string{"reservation_id": id})
+	if err != nil {
+		t.Fatalf("NewEvent: %v", err)
+	}
+	return []outbox.Event{event}
+}
+
+func reserveStock(t *testing.T, ctx context.Context, store *inventorypg.Store, r domain.Reservation) {
+	t.Helper()
+	if _, err := store.SetStock(ctx, r.SKU, 10); err != nil {
+		t.Fatalf("SetStock: %v", err)
+	}
+	if err := store.Reserve(ctx, r, []outbox.Event{reservedEvent(t, r)}); err != nil {
+		t.Fatalf("Reserve: %v", err)
+	}
+}
+
+func expiresAt(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id string) time.Time {
+	t.Helper()
+	var at time.Time
+	if err := pool.QueryRow(ctx, `SELECT expires_at FROM inventory_reservations WHERE id = $1`, id).Scan(&at); err != nil {
+		t.Fatalf("select expires_at: %v", err)
+	}
+	return at
+}
+
+func TestExtendMovesExpiryLaterAndNeverEarlier(t *testing.T) {
+	ctx, pool, store := newStore(t)
+	r := sampleReservation("sku-extend", 2)
+	reserveStock(t, ctx, store, r)
+	before := expiresAt(t, ctx, pool, r.ID)
+
+	if _, err := store.Extend(ctx, r.ID, time.Minute); err != nil {
+		t.Fatalf("Extend 1m: %v", err)
+	}
+	if got := expiresAt(t, ctx, pool, r.ID); !got.Equal(before) {
+		t.Errorf("expires_at after a 1m extend = %v, want unchanged %v", got, before)
+	}
+
+	got, err := store.Extend(ctx, r.ID, 2*time.Hour)
+	if err != nil {
+		t.Fatalf("Extend 2h: %v", err)
+	}
+	if !got.ExpiresAt.After(before.Add(time.Hour - time.Minute)) {
+		t.Errorf("expires_at after a 2h extend = %v, want about 2h from now", got.ExpiresAt)
+	}
+	if got.Status != domain.StatusReserved {
+		t.Errorf("Status = %q, want reserved", got.Status)
+	}
+	assertCount(t, ctx, pool, `SELECT count(*) FROM outbox_events WHERE aggregate_id = 'resv_sku-extend'`, 1)
+}
+
+func TestExtendRefusesAnExpiredReservation(t *testing.T) {
+	ctx, pool, store := newStore(t)
+	r := sampleReservation("sku-extend-expired", 2)
+	r.ExpiresAt = time.Now().Add(-time.Minute)
+	reserveStock(t, ctx, store, r)
+	buildEvent := func(r domain.Reservation) (outbox.Event, error) {
+		return outbox.NewEvent("reservation", r.ID, "InventoryReservationExpired", map[string]string{})
+	}
+	if n, err := store.ExpireDue(ctx, 10, buildEvent); err != nil || n != 1 {
+		t.Fatalf("ExpireDue = (%d, %v), want (1, nil)", n, err)
+	}
+	before := expiresAt(t, ctx, pool, r.ID)
+
+	_, err := store.Extend(ctx, r.ID, time.Hour)
+	if !errors.Is(err, domain.ErrIllegalTransition) {
+		t.Fatalf("err = %v, want ErrIllegalTransition", err)
+	}
+	if got := expiresAt(t, ctx, pool, r.ID); !got.Equal(before) {
+		t.Errorf("expires_at = %v, want unchanged %v", got, before)
+	}
+}
+
+func TestCommittingTwiceDecrementsReservedOnce(t *testing.T) {
+	ctx, pool, store := newStore(t)
+	r := sampleReservation("sku-commit-twice", 2)
+	reserveStock(t, ctx, store, r)
+
+	for i := range 2 {
+		got, err := store.Commit(ctx, r.ID, newEvent(t, r.ID, "InventoryReservationCommitted"))
+		if err != nil {
+			t.Fatalf("Commit %d: %v", i+1, err)
+		}
+		if got.Status != domain.StatusCommitted {
+			t.Errorf("Commit %d Status = %q, want committed", i+1, got.Status)
+		}
+	}
+
+	item := getItem(t, ctx, pool, r.SKU)
+	if item.AvailableQuantity != 8 || item.ReservedQuantity != 0 {
+		t.Errorf("item = %+v, want (8, 0)", item)
+	}
+	assertCount(t, ctx, pool, `SELECT count(*) FROM outbox_events WHERE event_type = 'InventoryReservationCommitted'`, 1)
+}
+
+func TestReleasingTwiceCreditsAvailableOnce(t *testing.T) {
+	ctx, pool, store := newStore(t)
+	r := sampleReservation("sku-release-twice", 2)
+	reserveStock(t, ctx, store, r)
+
+	for i := range 2 {
+		got, err := store.Release(ctx, r.ID, newEvent(t, r.ID, "InventoryReservationReleased"))
+		if err != nil {
+			t.Fatalf("Release %d: %v", i+1, err)
+		}
+		if got.Status != domain.StatusReleased {
+			t.Errorf("Release %d Status = %q, want released", i+1, got.Status)
+		}
+	}
+
+	item := getItem(t, ctx, pool, r.SKU)
+	if item.AvailableQuantity != 10 || item.ReservedQuantity != 0 {
+		t.Errorf("item = %+v, want (10, 0)", item)
+	}
+	assertCount(t, ctx, pool, `SELECT count(*) FROM outbox_events WHERE event_type = 'InventoryReservationReleased'`, 1)
+}
+
+func TestGetItemReturnsTheItemOrItemNotFound(t *testing.T) {
+	ctx, _, store := newStore(t)
+	if _, err := store.SetStock(ctx, "sku-read", 7); err != nil {
+		t.Fatalf("SetStock: %v", err)
+	}
+
+	item, err := store.GetItem(ctx, "sku-read")
+	if err != nil {
+		t.Fatalf("GetItem: %v", err)
+	}
+	if item.SKU != "sku-read" || item.AvailableQuantity != 7 || item.ReservedQuantity != 0 {
+		t.Errorf("item = %+v, want (sku-read, 7, 0)", item)
+	}
+
+	if _, err := store.GetItem(ctx, "sku-missing"); !errors.Is(err, domain.ErrItemNotFound) {
+		t.Errorf("err = %v, want ErrItemNotFound", err)
+	}
+}

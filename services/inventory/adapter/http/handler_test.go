@@ -33,6 +33,12 @@ type fakeStore struct {
 	setStockItem domain.Item
 	setStockErr  error
 
+	extendResult domain.Reservation
+	extendErr    error
+
+	getItemResult domain.Item
+	getItemErr    error
+
 	appendedEvents []outbox.Event
 
 	// sku and id capture what the handler passed through, so a test can prove
@@ -67,6 +73,16 @@ func (f *fakeStore) SetStock(_ context.Context, sku string, _ int) (domain.Item,
 	return f.setStockItem, f.setStockErr
 }
 
+func (f *fakeStore) Extend(_ context.Context, id string, _ time.Duration) (domain.Reservation, error) {
+	f.id = id
+	return f.extendResult, f.extendErr
+}
+
+func (f *fakeStore) GetItem(_ context.Context, sku string) (domain.Item, error) {
+	f.sku = sku
+	return f.getItemResult, f.getItemErr
+}
+
 func (f *fakeStore) AppendEvents(_ context.Context, events []outbox.Event) error {
 	f.appendedEvents = events
 	return nil
@@ -81,7 +97,7 @@ func (f *fakeStore) ExpireDue(_ context.Context, _ int, _ func(domain.Reservatio
 func newMux(store app.InventoryStore) *http.ServeMux {
 	handler := inventoryhttp.NewHandler(
 		app.NewReserve(store, time.Hour, func() string { return "resv_test" }),
-		app.NewManage(store),
+		app.NewManage(store, time.Hour),
 	)
 	mux := http.NewServeMux()
 	inventoryhttp.Register(mux, handler)
@@ -373,5 +389,91 @@ func TestReleaseMapsIllegalTransition(t *testing.T) {
 	}
 	if code, _ := errorBody(t, rec); code != "illegal_transition" {
 		t.Errorf("code = %q, want illegal_transition", code)
+	}
+}
+
+func TestExtendSucceeds(t *testing.T) {
+	store := &fakeStore{extendResult: domain.Reservation{ID: "resv_1", Status: domain.StatusReserved}}
+	rec := do(newMux(store), http.MethodPost, "/inventory/reservations/resv_1/extend", "")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if store.id != "resv_1" {
+		t.Errorf("Extend called with id %q; PathValue did not resolve", store.id)
+	}
+
+	var got struct {
+		ReservationID string `json:"reservation_id"`
+		Status        string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.ReservationID != "resv_1" || got.Status != string(domain.StatusReserved) {
+		t.Errorf("body = %+v, want resv_1 reserved", got)
+	}
+}
+
+func TestExtendMapsIllegalTransition(t *testing.T) {
+	rec := do(newMux(&fakeStore{extendErr: domain.ErrIllegalTransition}),
+		http.MethodPost, "/inventory/reservations/resv_1/extend", "")
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", rec.Code)
+	}
+	if code, _ := errorBody(t, rec); code != "illegal_transition" {
+		t.Errorf("code = %q, want illegal_transition", code)
+	}
+}
+
+func TestExtendMapsReservationNotFound(t *testing.T) {
+	rec := do(newMux(&fakeStore{extendErr: domain.ErrReservationNotFound}),
+		http.MethodPost, "/inventory/reservations/resv_missing/extend", "")
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+	if code, _ := errorBody(t, rec); code != "reservation_not_found" {
+		t.Errorf("code = %q, want reservation_not_found", code)
+	}
+}
+
+func TestGetItemSucceeds(t *testing.T) {
+	store := &fakeStore{getItemResult: domain.Item{
+		SKU: "playstation-5", AvailableQuantity: 8, ReservedQuantity: 2, Version: 4,
+	}}
+	rec := do(newMux(store), http.MethodGet, "/inventory/items/playstation-5", "")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if store.sku != "playstation-5" {
+		t.Errorf("GetItem called with sku %q; PathValue did not resolve", store.sku)
+	}
+
+	var got struct {
+		SKU               string `json:"sku"`
+		AvailableQuantity int    `json:"available_quantity"`
+		ReservedQuantity  int    `json:"reserved_quantity"`
+		Version           int64  `json:"version"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.SKU != "playstation-5" || got.AvailableQuantity != 8 || got.ReservedQuantity != 2 || got.Version != 4 {
+		t.Errorf("body = %+v", got)
+	}
+}
+
+func TestGetItemMapsItemNotFound(t *testing.T) {
+	rec := do(newMux(&fakeStore{getItemErr: domain.ErrItemNotFound}),
+		http.MethodGet, "/inventory/items/unknown", "")
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+	if code, _ := errorBody(t, rec); code != "item_not_found" {
+		t.Errorf("code = %q, want item_not_found", code)
 	}
 }
