@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 )
@@ -22,5 +25,29 @@ func TestHasParkedSaga(t *testing.T) {
 	}
 	if hasParkedSaga(idle) || hasParkedSaga(other) || hasParkedSaga("") {
 		t.Error("detected a parked saga where there is none")
+	}
+}
+
+func TestAssertStockFailsOnErrorResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"code":"internal_error"}}`))
+	}))
+	defer srv.Close()
+
+	err := assertStock(context.Background(), newInventoryClient(srv.URL), "switch-2", 0, 0)
+	if err == nil {
+		t.Fatal("assertStock passed on a 500 response")
+	}
+}
+
+func TestAssertStockPassesOnMatchingStock(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"available_quantity":0,"reserved_quantity":1}`))
+	}))
+	defer srv.Close()
+
+	if err := assertStock(context.Background(), newInventoryClient(srv.URL), "switch-2", 0, 1); err != nil {
+		t.Fatalf("assertStock: %v", err)
 	}
 }

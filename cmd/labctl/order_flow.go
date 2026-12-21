@@ -102,6 +102,9 @@ func assertStock(ctx context.Context, inventory *inventoryClient, sku string, av
 	if err != nil {
 		return err
 	}
+	if resp.Status != http.StatusOK {
+		return fmt.Errorf("GET /inventory/items/%s returned %d: %s", sku, resp.Status, resp.Body)
+	}
 	var got stockView
 	if err := json.Unmarshal(resp.Body, &got); err != nil {
 		return fmt.Errorf("parse stock: %w", err)
