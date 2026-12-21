@@ -167,10 +167,8 @@ RetryCount 40: backoff -2025837h57m26.57309696s, want 8s
 ```
 
 Jitter is applied after the cap. It is equal jitter -- half the delay fixed,
-half random -- so sagas that failed together do not retry together. The plan had
-put jitter in a later epic along with the rest of the retry machinery; it landed
-here because the saga is the first thing in the lab that retries on a schedule,
-and that was the decision taken when the plan was reviewed.
+half random. Adding it in this epic was decided when the plan was reviewed:
+without it, sagas that failed together on one outage would retry in lockstep.
 
 ### The timer
 
