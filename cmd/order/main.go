@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/tunedev/go-resilient-commerce-lab/internal/config"
@@ -82,6 +83,9 @@ func run() error {
 	}
 
 	store := orderpg.NewStore(pool)
+	if err := orderpg.RegisterSagaMetrics(otel.Meter("github.com/tunedev/go-resilient-commerce-lab/services/order"), pool); err != nil {
+		return err
+	}
 	idemStore := idempotency.NewStore(pool)
 	handler := orderhttp.NewHandler(
 		app.NewCreateOrder(store, pricing.NewStatic(), func() string { return "ord_" + uuid.NewString() }, func() string { return "saga_" + uuid.NewString() }),
