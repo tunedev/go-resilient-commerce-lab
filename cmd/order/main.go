@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -21,9 +22,12 @@ import (
 	"github.com/tunedev/go-resilient-commerce-lab/internal/outbox"
 	"github.com/tunedev/go-resilient-commerce-lab/internal/postgres"
 	orderhttp "github.com/tunedev/go-resilient-commerce-lab/services/order/adapter/http"
+	orderinventory "github.com/tunedev/go-resilient-commerce-lab/services/order/adapter/inventory"
+	orderpayment "github.com/tunedev/go-resilient-commerce-lab/services/order/adapter/payment"
 	orderpg "github.com/tunedev/go-resilient-commerce-lab/services/order/adapter/postgres"
 	"github.com/tunedev/go-resilient-commerce-lab/services/order/adapter/pricing"
 	"github.com/tunedev/go-resilient-commerce-lab/services/order/app"
+	"github.com/tunedev/go-resilient-commerce-lab/services/order/domain"
 	"github.com/tunedev/go-resilient-commerce-lab/services/order/migrations"
 )
 
@@ -40,6 +44,13 @@ func run() error {
 	cfg, err := config.Load(serviceName)
 	if err != nil {
 		return err
+	}
+
+	if cfg.InventoryBaseURL == "" {
+		return fmt.Errorf("order: INVENTORY_BASE_URL is required")
+	}
+	if cfg.PaymentBaseURL == "" {
+		return fmt.Errorf("order: PAYMENT_BASE_URL is required")
 	}
 
 	log := logger.New(os.Stdout, cfg.ServiceName, cfg.LogLevel)
@@ -92,8 +103,28 @@ func run() error {
 		BaseBackoff: time.Second,
 	})
 
+	orchestrator := app.NewOrchestrator(
+		store, store,
+		orderinventory.NewClient(cfg.InventoryBaseURL, cfg.SagaCommandTimeout),
+		orderpayment.NewClient(cfg.PaymentBaseURL, cfg.SagaCommandTimeout),
+		domain.RetryPolicy{
+			MaxRetries:   cfg.SagaMaxRetries,
+			BaseBackoff:  cfg.SagaRetryBackoff,
+			MaxBackoff:   cfg.SagaMaxBackoff,
+			PollInterval: cfg.SagaPollInterval,
+			Jitter:       domain.EqualJitter,
+		},
+		time.Now, log,
+	)
+	sweeper := app.NewSagaSweeper(store, orchestrator, log, app.SagaSweeperOptions{
+		Interval:  cfg.SagaSweepInterval,
+		Lease:     cfg.SagaLease,
+		BatchSize: cfg.SagaBatchSize,
+	})
+
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() error { return publisher.Run(groupCtx) })
+	group.Go(func() error { return sweeper.Run(groupCtx) })
 	group.Go(func() error {
 		return httpx.NewServer(httpx.Options{
 			Addr:            cfg.HTTPAddr,
