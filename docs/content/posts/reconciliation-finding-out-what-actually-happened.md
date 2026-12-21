@@ -600,6 +600,8 @@ Next is the saga: the order service, the inventory service and the payment
 service becoming one flow with one outcome, and the invariant this post's
 `unknown` state exists to serve -- that inventory is never released for a
 payment whose outcome nobody knows. That is where `timeout-but-charged` becomes
-a full end-to-end demonstration rather than a test, and it is the epic written
-to close the hole the [inventory post]({{< ref "the-last-playstation-problem" >}})
-named: a reservation quietly expiring while a payment is still unresolved.
+a full end-to-end demonstration rather than a test. It narrows the hole the
+[inventory post]({{< ref "the-last-playstation-problem" >}}) named, a
+reservation quietly expiring while a payment is still unresolved, but does not
+close it; [the compensation you must not run]({{< ref "the-compensation-you-must-not-run" >}})
+shows the case that is left.
