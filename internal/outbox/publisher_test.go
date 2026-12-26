@@ -77,17 +77,22 @@ func TestPublisherMarksEventsPublished(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- p.Run(runCtx) }()
 
-	waitFor(t, func() bool { return sink.count() == 1 })
+	waitFor(t, func() bool { return eventStatus(t, ctx, pool) == outbox.StatusPublished })
 	cancel()
 	<-done
 
+	if got := sink.count(); got != 1 {
+		t.Errorf("published %d events, want 1", got)
+	}
+}
+
+func eventStatus(t *testing.T, ctx context.Context, pool *pgxpool.Pool) string {
+	t.Helper()
 	var status string
 	if err := pool.QueryRow(ctx, `SELECT status FROM outbox_events`).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
-	if status != outbox.StatusPublished {
-		t.Errorf("status = %q, want %q", status, outbox.StatusPublished)
-	}
+	return status
 }
 
 func TestPublisherDeadLettersAfterMaxRetries(t *testing.T) {
