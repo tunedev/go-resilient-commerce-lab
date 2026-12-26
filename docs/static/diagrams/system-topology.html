@@ -264,9 +264,9 @@
   .stage{
     position:relative;
     width: 100%;
-    height: 760px;
+    height: 860px;
   }
-  @media (max-width: 780px){ .stage{ height: 1000px; } }
+  @media (max-width: 780px){ .stage{ height: 1120px; } }
 
   .stage svg.wires{
     position:absolute; inset:0; width:100%; height:100%;
@@ -655,7 +655,7 @@
     .controls, .flowtabs, main, .scenario-note{ padding-left: 18px; padding-right: 18px; }
     main{ gap:18px; }
     .canvas{ padding: 22px 14px 18px; }
-    .stage{ height: 420px; }
+    .stage{ height: 520px; }
     .node{ width: 132px; padding: 12px; }
     .node .label{ font-size: 12px; }
     .node .tech{ font-size: 10px; }
@@ -768,7 +768,7 @@
   <!-- 1. Top-of-page text. Change SYSTEM_NAME, the accented words, and the subtitle. -->
   <span class="eyebrow"><span class="dot"></span> go-resilient-commerce-lab</span>
   <h1>The order path <span class="accent">and the transaction boundary</span></h1>
-  <p class="sub">Two services, four separate databases, and one transaction that carries the order row,
+  <p class="sub">Four services, four separate databases, and one transaction that carries the order row,
      its items, its outbox event and its idempotency key together.</p>
 </header>
 
@@ -889,6 +889,26 @@
         <span class="step-badge">·</span>
       </div>
 
+      <!-- A third implemented service and the external system it talks to.
+           payment-service has its own database, its own outbox publisher and a
+           reconciliation loop; nothing calls it, and the order path above never
+           reaches it, so neither node carries a wire into these flows. -->
+      <div class="node" data-role="orch" data-id="payment" style="left: 20%; top: 61%; width: 190px;">
+        <div class="icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg></div>
+        <div class="label">payment-service</div>
+        <div class="tech">Go · POST /payments<br>own publisher + reconciler</div>
+        <div class="port">:8080</div>
+        <span class="step-badge">·</span>
+      </div>
+
+      <div class="node" data-role="orch" data-id="mockpay" style="left: 48%; top: 61%; width: 200px;">
+        <div class="icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg></div>
+        <div class="label">mock-payment-provider</div>
+        <div class="tech">stateless · no database<br>six selectable behaviours</div>
+        <div class="port">:8080</div>
+        <span class="step-badge">·</span>
+      </div>
+
       <!-- Tables inside the orders database, wrapped by the transaction boundary -->
       <div class="node compact" data-role="vector" data-id="tx_idem" style="left: 42%; top: 4%;">
         <div class="label">idempotency_keys</div>
@@ -911,16 +931,16 @@
         <span class="step-badge">·</span>
       </div>
 
-      <!-- inventory is now read and written, by inventory-service alone;
-           payments and notifications are still untouched -->
+      <!-- inventory and payments are now read and written, each by its own
+           service alone; notifications is still untouched -->
       <div class="node compact" data-role="vector" data-id="db_inventory" style="left: 73%; top: 10%;">
         <div class="label">inventory</div>
         <div class="tech">database · read and written by inventory-service</div>
         <span class="step-badge">·</span>
       </div>
-      <div class="node compact unused" data-role="vector" data-id="db_payments" style="left: 73%; top: 23%;">
+      <div class="node compact" data-role="vector" data-id="db_payments" style="left: 73%; top: 23%;">
         <div class="label">payments</div>
-        <div class="tech">database · no reader, no writer</div>
+        <div class="tech">database · read and written by payment-service</div>
         <span class="step-badge">·</span>
       </div>
       <div class="node compact unused" data-role="vector" data-id="db_notifications" style="left: 73%; top: 36%;">
@@ -937,7 +957,7 @@
         <div class="port">poll loop</div>
         <span class="step-badge">·</span>
       </div>
-      <div class="node" data-role="seed" data-id="logsink" data-modes="event" style="left: 0%; top: 78%;">
+      <div class="node" data-role="seed" data-id="logsink" data-modes="event" style="left: 0%; top: 72%;">
         <div class="icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></div>
         <div class="label">log sink</div>
         <div class="tech">slog · the only sink</div>
@@ -946,31 +966,31 @@
       </div>
 
       <!-- Telemetry -->
-      <div class="node" data-role="embed" data-id="collector" style="left: 20%; top: 73%;">
+      <div class="node" data-role="embed" data-id="collector" style="left: 20%; top: 80%;">
         <div class="icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></div>
         <div class="label">otel-collector</div>
         <div class="tech">OTLP in, OTLP out · traces only</div>
         <div class="port">:4317</div>
         <span class="step-badge">·</span>
       </div>
-      <div class="node" data-role="compute" data-id="jaeger" style="left: 37%; top: 73%;">
+      <div class="node" data-role="compute" data-id="jaeger" style="left: 37%; top: 80%;">
         <div class="icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
         <div class="label">Jaeger</div>
         <div class="tech">trace storage and UI</div>
         <div class="port">:16686</div>
         <span class="step-badge">·</span>
       </div>
-      <div class="node" data-role="compute" data-id="grafana" style="left: 57%; top: 73%;">
+      <div class="node" data-role="compute" data-id="grafana" style="left: 57%; top: 80%;">
         <div class="icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></div>
         <div class="label">Grafana</div>
         <div class="tech">reads Prometheus and Jaeger</div>
         <div class="port">:3300</div>
         <span class="step-badge">·</span>
       </div>
-      <div class="node" data-role="compute" data-id="prometheus" style="left: 76%; top: 73%;">
+      <div class="node" data-role="compute" data-id="prometheus" style="left: 76%; top: 80%;">
         <div class="icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></div>
         <div class="label">Prometheus</div>
-        <div class="tech">scrapes order:8080/metrics<br>and inventory:8080/metrics</div>
+        <div class="tech">scrapes order, inventory<br>and payment :8080/metrics</div>
         <div class="port">:9090</div>
         <span class="step-badge">·</span>
       </div>
@@ -1367,7 +1387,7 @@ span:
         from:"prometheus", to:"order", color:"--c-compute",
         title:"Scrape /metrics from each service",
         route:"GET /metrics",
-        desc:"Prometheus pulls directly from order-service and, on the same job list, from inventory-service. Each endpoint is served from the registry its own OpenTelemetry Prometheus exporter writes into, so the metric path never touches the collector.",
+        desc:"Prometheus pulls directly from order-service and, on the same job list, from inventory-service and payment-service. Each endpoint is served from the registry its own OpenTelemetry Prometheus exporter writes into, so the metric path never touches the collector. The mock payment provider is not scraped.",
         payload:
 `global:
   scrape_interval: 5s
@@ -1379,8 +1399,12 @@ scrape_configs:
 
   - job_name: inventory
     static_configs:
-      - targets: ["inventory:8080"]`,
-        chips:["5s interval","pull, not push","2 targets"]
+      - targets: ["inventory:8080"]
+
+  - job_name: payment
+    static_configs:
+      - targets: ["payment:8080"]`,
+        chips:["5s interval","pull, not push","3 targets"]
       },
       {
         from:"grafana", to:"prometheus", color:"--c-compute",

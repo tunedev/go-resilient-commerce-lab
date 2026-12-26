@@ -95,5 +95,41 @@ services:
       otel-collector:
         condition: service_started
 
+  payment:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        SERVICE: payment
+    environment:
+      HTTP_ADDR: ":8080"
+      DATABASE_DSN: postgres://lab:lab@postgres:5432/payments?sslmode=disable
+      OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4317
+      LOG_LEVEL: info
+      PROVIDER_BASE_URL: http://mock-payment-provider:8080
+    ports:
+      - "8082:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+
+  mock-payment-provider:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        SERVICE: mock-payment-provider
+    environment:
+      HTTP_ADDR: ":8080"
+      OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4317
+      LOG_LEVEL: info
+    ports:
+      - "8083:8080"
+    depends_on:
+      otel-collector:
+        condition: service_started
+
 volumes:
   pgdata:

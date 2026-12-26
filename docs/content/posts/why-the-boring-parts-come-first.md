@@ -45,12 +45,14 @@ CREATE DATABASE payments;
 CREATE DATABASE notifications;
 ```
 
-Each service is handed a DSN naming exactly one of them. Three of the four have
-no reader and no writer today. They exist so that when the saga arrives in a
-later epic, "the order service could just update the inventory table in the same
-transaction" is not a temptation someone resists -- it is a statement that does
-not compile into a working query. A cross-database transaction here is not
-discouraged. It is impossible. That is what makes the saga lesson honest instead
+Each service is handed a DSN naming exactly one of them. When this was written
+only `orders` had a reader or a writer; `inventory` and `payments` have since
+grown services of their own, and `notifications` still has neither. They are
+separate so that when the saga arrives in a later epic, "the order service
+could just update the inventory table in the same transaction" is not a
+temptation someone resists -- it is a statement that does not compile into a
+working query. A cross-database transaction here is not discouraged. It is
+impossible. That is what makes the saga lesson honest instead
 of performative.
 
 **Ports declared where they are consumed, adapters underneath.** The interface
@@ -375,8 +377,11 @@ order	up	http://order:8080/metrics
 ```
 
 The request histogram is `http_server_request_duration_seconds`. Its labels come
-from `otelhttp` and cover method, status code, scheme and server address -- but
-not the route. Span names here are per-route; these metrics are not.
+from `otelhttp` and cover method, status code, scheme and server address. At the
+time of this scrape they did not include the route, so span names were per-route
+and these metrics were not. `httpx.Route` now adds an `http.route` label at the
+same place it renames the span, which
+[a later post]({{< ref "a-timeout-is-not-a-failure" >}}) picks up.
 
 ## Run it yourself
 
@@ -387,10 +392,14 @@ make docker-up
 make scenario NAME=duplicate-order
 ```
 
-`docker-up` starts six containers: Postgres, the order service, the OpenTelemetry
-collector, Jaeger, Prometheus and Grafana. While it is up:
+`docker-up` starts the whole stack: Postgres, the services, the OpenTelemetry
+collector, Jaeger, Prometheus and Grafana. At the time of this post there was
+one service; there are four now. While it is up:
 
 - order service: <http://localhost:8080/healthz>
+- inventory service: <http://localhost:8081/healthz>
+- payment service: <http://localhost:8082/healthz>
+- mock payment provider: <http://localhost:8083/healthz>
 - Jaeger: <http://localhost:16686>
 - Prometheus: <http://localhost:9090>
 - Grafana: <http://localhost:3300>
