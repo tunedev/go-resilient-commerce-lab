@@ -53,6 +53,8 @@ jobs:
       - run: docker compose -f deploy/docker-compose.yml up -d --build
       - run: go run ./cmd/labctl scenario duplicate-order
       - run: go run ./cmd/labctl scenario last-playstation
+      - run: go run ./cmd/labctl scenario order-flow
+      - run: go run ./cmd/labctl scenario timeout-but-charged
       - if: failure()
         run: docker compose -f deploy/docker-compose.yml logs
       - if: always()

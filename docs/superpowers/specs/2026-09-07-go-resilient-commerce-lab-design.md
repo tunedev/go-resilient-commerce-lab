@@ -222,8 +222,9 @@ processed_events   (as above)
 ### 5.1 Commands are synchronous HTTP; events are asynchronous over Redpanda
 
 Not everything goes through the broker. The order saga calls
-`POST /inventory/reservations` and `POST /payments` directly and receives results
-as events. This is the hybrid most production systems land on, and it lets the
+`POST /inventory/reservations` and `POST /payments` directly and reads each
+result from the synchronous answer; the result events the services publish
+drive the same decisions once the event transport exists (5.3). This is the hybrid most production systems land on, and it lets the
 lab teach both retry stories side by side: an HTTP command retried under a stable
 idempotency key, versus an event redelivered to an idempotent consumer.
 
@@ -231,43 +232,69 @@ idempotency key, versus an event redelivered to an idempotent consumer.
 
 ```
 pending
-  |- reserve_inventory      cmd -> inventory
-  |- await_reservation      evt <- InventoryReserved | InventoryReservationFailed
-  |- start_payment          cmd -> payment
-  |- await_payment          evt <- PaymentSucceeded | PaymentFailed | PaymentUnknown
-  |- confirm_order          commit reservation, evt -> OrderConfirmed
+  |- reserve_inventory      cmd -> inventory, one reservation per item
+  |- start_payment          record payment_pending, then cmd -> payment
+  |- await_payment          re-send the charge under its key, extend every hold
+  |- confirm_order          commit reservations, evt -> OrderConfirmed
 
 compensation:
-  reservation failed  -> cancel order (nothing to compensate)
-  payment failed      -> release reservation -> cancel order
+  reservation failed  -> release the items already held -> cancel order
+  payment failed      -> release reservations -> cancel order
   payment unknown     -> DO NOT compensate. Park in awaiting_reconciliation,
                          extend reservation TTL, let the reconciler decide.
+  payment manual      -> manual_review
   step timeout        -> retry with backoff; after cap -> manual_review
+  step rejected (4xx) -> manual_review
+  release_inventory   -> retries with backoff and no cap; never manual_review
 ```
+
+The stored steps are `reserve_inventory`, `start_payment`, `await_payment`,
+`confirm_order` and `release_inventory`. The reservation answer is synchronous,
+so no step waits for it: re-sending the reserve under its key is both the retry
+and the status read. A multi-item order reserves item by item and stops at the
+first item out of stock; compensation then releases exactly the items held
+before it.
 
 Order statuses: `pending`, `inventory_reserved`, `payment_pending`,
 `payment_succeeded`, `payment_failed`, `confirmed`, `cancelled`, `expired`,
 `awaiting_reconciliation`, `manual_review`.
 
+Every non-terminal status except `payment_failed` has an edge to
+`manual_review`, taken when a step exceeds its retry cap, is rejected with a
+non-retryable `4xx`, or the payment service answers `manual_review`
+(`PaymentManual`). Compensation (`release_inventory`) retries without a cap, so
+it never takes that edge. `awaiting_reconciliation` has no edge to `cancelled`.
+`manual_review` stops the saga and releases nothing; inventory's expiry sweeper
+returns any stock it held.
+
 `POST /orders` returns `202` with `{"order_id": ..., "status": "pending"}`. The
 saga advances asynchronously.
 
-### 5.3 Two saga drivers, both required
+### 5.3 Saga drivers
 
-- **Event-driven advance** — the saga consumer reacts to result events. Handles
-  the happy path.
-- **Timer sweeper** — polls `order_sagas WHERE status='running' AND
-  next_attempt_at <= now()`. Handles the case where the event never arrives,
-  which is the case that matters.
+Every saga decision is one pure function, `domain.Advance`, applied to a step's
+result. Drivers only decide when it runs.
+
+- **Timer sweeper** — leases `order_sagas WHERE status='running' AND
+  next_attempt_at <= now()` by moving `next_attempt_at` ahead, steps each saga,
+  and records the result under a `version` guard. Handles the case where the
+  event never arrives, which is the case that matters. Epic D ships this driver
+  only.
+- **Event-driven advance** — Epic E adds the event transport: a saga consumer
+  maps a consumed result event to the same result and applies it through the
+  same `Advance` path, behind inbox dedupe. Handles the happy path without
+  waiting for a sweep.
 
 ### 5.4 Idempotency keys are derived, never random
 
 ```
-key = saga_id + ":" + step
+key = saga_id + ":" + step               (":" + sku appended for per-item steps)
 ```
 
 A retried command therefore carries an identical key by construction, with no
-bookkeeping. At the API boundary the client supplies its own `Idempotency-Key`
+bookkeeping. Every charge, from `start_payment` and from each `await_payment`
+poll, carries the `start_payment` key, so a poll and a retry are the same
+request. At the API boundary the client supplies its own `Idempotency-Key`
 header, stored with a hash of the request body:
 
 | Condition | Response |
@@ -330,10 +357,15 @@ compensation path — is enforced at four layers, roughly thirty lines in total:
 
 | Layer | Mechanism |
 |---|---|
-| Compile time | `FailureCause` is a struct with an unexported field; only `CauseReservationFailed` and `CausePaymentDeclined` exist as package-level values, so no caller can construct an unknown cause |
-| Runtime | The transition function returns an error on any illegal edge |
-| Database | `CHECK` constraint on order status transitions, which catches manual SQL too |
-| Test | Property-based test asserting no path exists from `awaiting_reconciliation` to a released reservation |
+| Compile time | `FailureCause` is a struct with an unexported field; only `CauseReservationFailed` and `CausePaymentDeclined` exist as package-level values, so no caller can construct an unknown cause. The zero value is still constructible, and `Compensate` rejects it at runtime |
+| Runtime | The order status transition function returns an error on any illegal edge; there is no edge from `payment_pending` or `awaiting_reconciliation` to `cancelled` |
+| Database | A `BEFORE UPDATE OF status` trigger on `orders` checks `(OLD.status, NEW.status)` against an `order_status_edges` table kept equal to the domain's edges, and raises `check_violation`; it guards the same order status edges against manual SQL too |
+| Test | An exhaustive walk of every reachable saga state asserting that every transition into `release_inventory` is caused by `InventoryReservationFailed` or `PaymentFailed`, and that none from an order in `payment_pending` or `awaiting_reconciliation` enters it unless it is `PaymentFailed` |
+
+The runtime and database layers protect order status edges, not the release
+call. The release itself is guarded by the `FailureCause` type, by `Advance`,
+which enters `release_inventory` only through `Compensate`, and by the
+exhaustive walk.
 
 The compile-time layer is an approximation. Go has no sum types, so this is a
 workaround for a missing language feature and the accompanying post says so
@@ -401,6 +433,7 @@ laptop.
 ```
 duplicate-order        same key twice -> one order
 last-playstation       concurrent buyers -> exactly one wins
+order-flow             pm_ok -> confirmed, pm_decline -> cancelled, stock consistent
 timeout-but-charged    unknown -> reconciled -> confirmed, inventory never released
 duplicate-event        redelivery -> no double state change
 email-crash            at-least-once delivery, documented honestly
@@ -613,9 +646,9 @@ and CI exist before there is anything to observe or break.
 | A | Foundation and idempotency | Repo, compose, Postgres, order-service, `POST /orders`, idempotency keys, OTel tracing, structured logs, CI, Hugo site | `duplicate-order` |
 | B | Inventory and overselling | inventory-service, atomic reservation, commit, release, expiry sweeper | `last-playstation` |
 | C | Payment and the unknown state | payment-service, mock payment provider with six modes, `unknown` status, reconciliation worker | `TestATimeoutThatChargedAndATimeoutThatDidNotEndOppositely` (integration test) |
-| D | Saga orchestration | `order_sagas`, event-driven advance, timer sweeper, compensation, the four-layer unknown invariant, `manual_review` | `timeout-but-charged`, full order flow, both outcomes |
-| E | Outbox and duplicate events | Outbox tables, `SKIP LOCKED` publisher, Redpanda wiring, `processed_events` inbox dedupe | `duplicate-event` |
-| F | Notifications and resilience | notification-service, notification outbox, mock email provider, backoff with jitter, retry classification, circuit breaker, DLQ with admin inspect and retry | `email-crash` |
+| D | Saga orchestration | `order_sagas`, event application through one pure `Advance` function, timer sweeper driver, compensation, the four-layer unknown invariant, `manual_review`, backoff with equal jitter | `order-flow`, `timeout-but-charged` |
+| E | Outbox and duplicate events | Outbox tables, `SKIP LOCKED` publisher, Redpanda wiring, `processed_events` inbox dedupe, saga event consumer | `duplicate-event` |
+| F | Notifications and resilience | notification-service, notification outbox, mock email provider, retry classification beyond the saga's table, circuit breaker, DLQ with admin inspect and retry | `email-crash` |
 | G | Observability deepening | Prometheus, Grafana dashboards as code, full metric set, trace propagation across Kafka, optional Loki profile | full-flow trace |
 | H | Chaos and debugging lab | `labctl chaos` subcommands, slow query, lock contention, pool starvation, simulated bad deploy, written incident notes | `latency-lock` |
 

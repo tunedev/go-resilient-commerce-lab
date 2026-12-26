@@ -71,6 +71,19 @@ func (h *Handler) SetStock(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(ctx, w, http.StatusOK, itemResponseFrom(item))
 }
 
+// GetItem handles GET /inventory/items/{sku}.
+func (h *Handler) GetItem(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	item, err := h.manage.GetItem(ctx, r.PathValue("sku"))
+	if err != nil {
+		writeDomainError(ctx, w, err)
+		return
+	}
+
+	httpx.WriteJSON(ctx, w, http.StatusOK, itemResponseFrom(item))
+}
+
 type reserveRequest struct {
 	OrderID        string `json:"order_id"`
 	SKU            string `json:"sku"`
@@ -162,6 +175,19 @@ func (h *Handler) Release(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(ctx, w, http.StatusOK, reservationResponseFrom(reservation))
 }
 
+// Extend handles POST /inventory/reservations/{id}/extend.
+func (h *Handler) Extend(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	reservation, err := h.manage.Extend(ctx, r.PathValue("id"))
+	if err != nil {
+		writeDomainError(ctx, w, err)
+		return
+	}
+
+	httpx.WriteJSON(ctx, w, http.StatusOK, reservationResponseFrom(reservation))
+}
+
 // decodeStrict decodes r's JSON body into v, rejecting unknown fields.
 func decodeStrict(r *http.Request, v any) error {
 	decoder := json.NewDecoder(r.Body)
@@ -187,6 +213,8 @@ func writeDomainError(ctx context.Context, w http.ResponseWriter, err error) {
 		httpx.WriteError(ctx, w, http.StatusConflict, "illegal_transition", err.Error(), nil)
 	case errors.Is(err, domain.ErrReservationNotFound):
 		httpx.WriteError(ctx, w, http.StatusNotFound, "reservation_not_found", err.Error(), nil)
+	case errors.Is(err, domain.ErrItemNotFound):
+		httpx.WriteError(ctx, w, http.StatusNotFound, "item_not_found", err.Error(), nil)
 	default:
 		httpx.WriteError(ctx, w, http.StatusInternalServerError, "internal_error", "internal error", nil)
 	}

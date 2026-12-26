@@ -16,6 +16,8 @@ func main() {
 		"base URL of the order service")
 	inventoryURL := flag.String("inventory-url", envOr("LABCTL_INVENTORY_URL", "http://localhost:8081"),
 		"base URL of the inventory service")
+	providerURL := flag.String("provider-url", envOr("LABCTL_PROVIDER_URL", "http://localhost:8083"),
+		"base URL of the mock payment provider")
 	jaegerURL := flag.String("jaeger-url", envOr("LABCTL_JAEGER_URL", "http://localhost:16686"),
 		"base URL of the Jaeger UI")
 	flag.Parse()
@@ -28,7 +30,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	env := environment{orderBaseURL: *orderURL, inventoryBaseURL: *inventoryURL, jaegerURL: *jaegerURL}
+	env := environment{orderBaseURL: *orderURL, inventoryBaseURL: *inventoryURL,
+		providerBaseURL: *providerURL, jaegerURL: *jaegerURL}
 
 	switch flag.Arg(0) {
 	case "scenario":

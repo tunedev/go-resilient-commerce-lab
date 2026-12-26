@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/tunedev/go-resilient-commerce-lab/internal/outbox"
 	"github.com/tunedev/go-resilient-commerce-lab/services/inventory/domain"
@@ -28,10 +29,19 @@ type InventoryStore interface {
 	ReservationByKey(ctx context.Context, key string) (domain.Reservation, error)
 
 	// Commit moves quantity out of reserved_quantity. Release returns it to
-	// available_quantity. Both return domain.ErrIllegalTransition when the
-	// reservation is not in the reserved state.
+	// available_quantity. A reservation already in the target state is
+	// returned unchanged with no stock change and no event. Any other status
+	// returns domain.ErrIllegalTransition.
 	Commit(ctx context.Context, id string, events []outbox.Event) (domain.Reservation, error)
 	Release(ctx context.Context, id string, events []outbox.Event) (domain.Reservation, error)
+
+	// Extend moves a reserved reservation's expires_at to now + ttl, never
+	// earlier than it already is. It changes no status and appends no event.
+	// Returns domain.ErrIllegalTransition when the reservation is not reserved.
+	Extend(ctx context.Context, id string, ttl time.Duration) (domain.Reservation, error)
+
+	// GetItem returns the stock record for sku, or domain.ErrItemNotFound.
+	GetItem(ctx context.Context, sku string) (domain.Item, error)
 
 	SetStock(ctx context.Context, sku string, quantity int) (domain.Item, error)
 

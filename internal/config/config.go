@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,6 +25,17 @@ type Config struct {
 	ProviderTimeout          time.Duration
 	ReconcileInterval        time.Duration
 	ReconcileAgeCap          time.Duration
+
+	InventoryBaseURL   string
+	PaymentBaseURL     string
+	SagaSweepInterval  time.Duration
+	SagaLease          time.Duration
+	SagaCommandTimeout time.Duration
+	SagaMaxRetries     int
+	SagaRetryBackoff   time.Duration
+	SagaMaxBackoff     time.Duration
+	SagaPollInterval   time.Duration
+	SagaBatchSize      int
 }
 
 // Load reads configuration for the named service. It returns an error naming
@@ -69,7 +81,7 @@ func Load(serviceName string) (Config, error) {
 		return Config{}, err
 	}
 
-	return Config{
+	cfg := Config{
 		ServiceName:              serviceName,
 		HTTPAddr:                 env("HTTP_ADDR", ":8080"),
 		DatabaseDSN:              env("DATABASE_DSN", ""),
@@ -83,7 +95,39 @@ func Load(serviceName string) (Config, error) {
 		ProviderTimeout:          providerTimeout,
 		ReconcileInterval:        reconcileInterval,
 		ReconcileAgeCap:          reconcileAgeCap,
-	}, nil
+		InventoryBaseURL:         env("INVENTORY_BASE_URL", ""),
+		PaymentBaseURL:           env("PAYMENT_BASE_URL", ""),
+	}
+	if err := loadSaga(&cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func loadSaga(cfg *Config) error {
+	var err error
+	durations := []struct {
+		key      string
+		fallback time.Duration
+		dst      *time.Duration
+	}{
+		{"SAGA_SWEEP_INTERVAL", time.Second, &cfg.SagaSweepInterval},
+		{"SAGA_LEASE", 30 * time.Second, &cfg.SagaLease},
+		{"SAGA_COMMAND_TIMEOUT", 10 * time.Second, &cfg.SagaCommandTimeout},
+		{"SAGA_RETRY_BACKOFF", time.Second, &cfg.SagaRetryBackoff},
+		{"SAGA_MAX_BACKOFF", 30 * time.Second, &cfg.SagaMaxBackoff},
+		{"SAGA_POLL_INTERVAL", 2 * time.Second, &cfg.SagaPollInterval},
+	}
+	for _, d := range durations {
+		if *d.dst, err = parseDuration(d.key, d.fallback); err != nil {
+			return err
+		}
+	}
+	if cfg.SagaMaxRetries, err = parseInt("SAGA_MAX_RETRIES", 5, 0); err != nil {
+		return err
+	}
+	cfg.SagaBatchSize, err = parseInt("SAGA_BATCH_SIZE", 10, 1)
+	return err
 }
 
 func env(key, fallback string) string {
@@ -93,6 +137,7 @@ func env(key, fallback string) string {
 	return fallback
 }
 
+// parseDuration reads a positive duration.
 func parseDuration(key string, fallback time.Duration) (time.Duration, error) {
 	raw, ok := os.LookupEnv(key)
 	if !ok || raw == "" {
@@ -102,7 +147,26 @@ func parseDuration(key string, fallback time.Duration) (time.Duration, error) {
 	if err != nil {
 		return 0, fmt.Errorf("config: %s: %w", key, err)
 	}
+	if d <= 0 {
+		return 0, fmt.Errorf("config: %s: %s is not positive", key, raw)
+	}
 	return d, nil
+}
+
+// parseInt reads an integer of at least minimum.
+func parseInt(key string, fallback, minimum int) (int, error) {
+	raw, ok := os.LookupEnv(key)
+	if !ok || raw == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: %s: %w", key, err)
+	}
+	if n < minimum {
+		return 0, fmt.Errorf("config: %s: %d is below %d", key, n, minimum)
+	}
+	return n, nil
 }
 
 func parseLevel(raw string) (slog.Level, error) {

@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/tunedev/go-resilient-commerce-lab/services/order/domain"
@@ -12,11 +13,14 @@ func TestLegalTransitions(t *testing.T) {
 		{domain.StatusPending, domain.StatusInventoryReserved},
 		{domain.StatusPending, domain.StatusCancelled},
 		{domain.StatusPending, domain.StatusExpired},
+		{domain.StatusPending, domain.StatusManualReview},
 		{domain.StatusInventoryReserved, domain.StatusPaymentPending},
+		{domain.StatusInventoryReserved, domain.StatusManualReview},
 		{domain.StatusInventoryReserved, domain.StatusCancelled},
 		{domain.StatusPaymentPending, domain.StatusPaymentSucceeded},
 		{domain.StatusPaymentPending, domain.StatusPaymentFailed},
 		{domain.StatusPaymentPending, domain.StatusAwaitingReconciliation},
+		{domain.StatusPaymentPending, domain.StatusManualReview},
 		{domain.StatusPaymentSucceeded, domain.StatusConfirmed},
 		{domain.StatusPaymentSucceeded, domain.StatusManualReview},
 		{domain.StatusPaymentFailed, domain.StatusCancelled},
@@ -43,6 +47,8 @@ func TestIllegalTransitions(t *testing.T) {
 		{domain.StatusExpired, domain.StatusConfirmed},
 		{domain.StatusManualReview, domain.StatusConfirmed},
 		{domain.StatusAwaitingReconciliation, domain.StatusCancelled},
+		{domain.StatusPaymentPending, domain.StatusCancelled},
+		{domain.StatusPaymentPending, domain.StatusInventoryReserved},
 	}
 
 	for _, tc := range illegal {
@@ -111,5 +117,50 @@ func TestValidate(t *testing.T) {
 				t.Errorf("Validate = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestPredecessorsOfManualReview(t *testing.T) {
+	want := []domain.Status{
+		domain.StatusPending,
+		domain.StatusInventoryReserved,
+		domain.StatusPaymentPending,
+		domain.StatusPaymentSucceeded,
+		domain.StatusAwaitingReconciliation,
+	}
+
+	got := domain.PredecessorsOf(domain.StatusManualReview)
+
+	if !slices.Equal(got, want) {
+		t.Errorf("PredecessorsOf(manual_review) = %v, want %v", got, want)
+	}
+}
+
+func TestPredecessorsOfCancelledExcludesEveryPaymentInDoubtState(t *testing.T) {
+	got := domain.PredecessorsOf(domain.StatusCancelled)
+
+	for _, banned := range []domain.Status{domain.StatusPaymentPending, domain.StatusAwaitingReconciliation} {
+		if slices.Contains(got, banned) {
+			t.Errorf("PredecessorsOf(cancelled) = %v, must not contain %s", got, banned)
+		}
+	}
+}
+
+func TestPredecessorsOfPendingIsEmpty(t *testing.T) {
+	if got := domain.PredecessorsOf(domain.StatusPending); len(got) != 0 {
+		t.Errorf("PredecessorsOf(pending) = %v, want empty", got)
+	}
+}
+
+func TestEdgesMatchCanTransitionTo(t *testing.T) {
+	edges := domain.Edges()
+
+	for _, e := range edges {
+		if !e[0].CanTransitionTo(e[1]) {
+			t.Errorf("edge %s -> %s not allowed by CanTransitionTo", e[0], e[1])
+		}
+	}
+	if want := 17; len(edges) != want {
+		t.Errorf("len(Edges()) = %d, want %d", len(edges), want)
 	}
 }

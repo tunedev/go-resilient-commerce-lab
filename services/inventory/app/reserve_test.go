@@ -46,6 +46,13 @@ type fakeStore struct {
 	setStockErr  error
 	setStockSKU  string
 	setStockQty  int
+
+	extendResult domain.Reservation
+	extendID     string
+	extendTTL    time.Duration
+
+	getItemResult domain.Item
+	getItemSKU    string
 }
 
 func (f *fakeStore) Reserve(_ context.Context, r domain.Reservation, events []outbox.Event) error {
@@ -80,6 +87,17 @@ func (f *fakeStore) SetStock(_ context.Context, sku string, quantity int) (domai
 	f.setStockSKU = sku
 	f.setStockQty = quantity
 	return f.setStockItem, f.setStockErr
+}
+
+func (f *fakeStore) Extend(_ context.Context, id string, ttl time.Duration) (domain.Reservation, error) {
+	f.extendID = id
+	f.extendTTL = ttl
+	return f.extendResult, nil
+}
+
+func (f *fakeStore) GetItem(_ context.Context, sku string) (domain.Item, error) {
+	f.getItemSKU = sku
+	return f.getItemResult, nil
 }
 
 func (f *fakeStore) AppendEvents(_ context.Context, events []outbox.Event) error {

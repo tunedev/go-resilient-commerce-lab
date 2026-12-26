@@ -18,17 +18,18 @@ import (
 type fakeStore struct {
 	order      domain.Order
 	events     []outbox.Event
+	saga       domain.Saga
 	completion *idempotency.Completion
 	err        error
 	calls      int
 }
 
-func (f *fakeStore) CreateOrder(_ context.Context, o domain.Order, e []outbox.Event, c *idempotency.Completion) error {
+func (f *fakeStore) CreateOrder(_ context.Context, o domain.Order, sg domain.Saga, e []outbox.Event, c *idempotency.Completion) error {
 	f.calls++
 	if f.err != nil {
 		return f.err
 	}
-	f.order, f.events, f.completion = o, e, c
+	f.order, f.saga, f.events, f.completion = o, sg, e, c
 	return nil
 }
 
@@ -54,7 +55,7 @@ func (f fakePricer) UnitPrice(_ context.Context, sku string) (int64, error) {
 func (f fakePricer) Currency() string { return "NGN" }
 
 func newUseCase(store app.OrderStore) *app.CreateOrder {
-	return app.NewCreateOrder(store, fakePricer{}, func() string { return "ord_test" })
+	return app.NewCreateOrder(store, fakePricer{}, func() string { return "ord_test" }, func() string { return "saga_test" })
 }
 
 func validCommand() app.CreateOrderCommand {
@@ -179,7 +180,7 @@ func TestCreateOrderRejectsInvalidCommandBeforeTouchingTheStore(t *testing.T) {
 
 func TestCreateOrderSurfacesUnknownSKU(t *testing.T) {
 	store := &fakeStore{}
-	uc := app.NewCreateOrder(store, fakePricer{err: app.ErrUnknownSKU}, func() string { return "ord_test" })
+	uc := app.NewCreateOrder(store, fakePricer{err: app.ErrUnknownSKU}, func() string { return "ord_test" }, func() string { return "saga_test" })
 
 	_, err := uc.Execute(context.Background(), validCommand(), "key-1")
 	if !errors.Is(err, app.ErrUnknownSKU) {
@@ -187,5 +188,21 @@ func TestCreateOrderSurfacesUnknownSKU(t *testing.T) {
 	}
 	if store.calls != 0 {
 		t.Error("the store was called after a pricing failure")
+	}
+}
+
+func TestCreateOrderStartsASaga(t *testing.T) {
+	store := &fakeStore{}
+
+	if _, err := newUseCase(store).Execute(context.Background(), validCommand(), ""); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+
+	saga := store.saga
+	if saga.ID != "saga_test" || saga.OrderID != store.order.ID {
+		t.Errorf("saga ids = %q, %q", saga.ID, saga.OrderID)
+	}
+	if saga.Step != domain.StepReserveInventory || saga.Status != domain.SagaRunning {
+		t.Errorf("saga = %s/%s, want reserve_inventory/running", saga.Step, saga.Status)
 	}
 }

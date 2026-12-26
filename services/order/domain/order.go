@@ -24,15 +24,52 @@ const (
 )
 
 // transitions is the complete set of legal edges. A status absent as a key is
-// terminal. StatusAwaitingReconciliation deliberately has no edge to
-// StatusCancelled: an unknown payment must never trigger compensation.
+// terminal. Neither StatusPaymentPending nor StatusAwaitingReconciliation has
+// an edge to StatusCancelled: a payment in doubt must never trigger
+// compensation; both escalate to StatusManualReview instead.
 var transitions = map[Status][]Status{
-	StatusPending:                {StatusInventoryReserved, StatusCancelled, StatusExpired},
-	StatusInventoryReserved:      {StatusPaymentPending, StatusCancelled},
-	StatusPaymentPending:         {StatusPaymentSucceeded, StatusPaymentFailed, StatusAwaitingReconciliation},
+	StatusPending:                {StatusInventoryReserved, StatusCancelled, StatusExpired, StatusManualReview},
+	StatusInventoryReserved:      {StatusPaymentPending, StatusCancelled, StatusManualReview},
+	StatusPaymentPending:         {StatusPaymentSucceeded, StatusPaymentFailed, StatusAwaitingReconciliation, StatusManualReview},
 	StatusPaymentSucceeded:       {StatusConfirmed, StatusManualReview},
 	StatusPaymentFailed:          {StatusCancelled},
 	StatusAwaitingReconciliation: {StatusPaymentSucceeded, StatusPaymentFailed, StatusManualReview},
+}
+
+// allStatuses lists every status in declaration order, so PredecessorsOf and
+// Edges walk transitions in a fixed order instead of Go's randomized map order.
+var allStatuses = []Status{
+	StatusPending, StatusInventoryReserved, StatusPaymentPending, StatusPaymentSucceeded,
+	StatusPaymentFailed, StatusConfirmed, StatusCancelled, StatusExpired,
+	StatusAwaitingReconciliation, StatusManualReview,
+}
+
+// PredecessorsOf returns the statuses that may legally transition to next, in
+// a fixed order, derived from transitions - the only place an edge is
+// written. A status nothing transitions to, such as the initial pending,
+// returns an empty slice.
+func PredecessorsOf(next Status) []Status {
+	var predecessors []Status
+	for _, from := range allStatuses {
+		for _, to := range transitions[from] {
+			if to == next {
+				predecessors = append(predecessors, from)
+				break
+			}
+		}
+	}
+	return predecessors
+}
+
+// Edges returns every legal (from, to) pair in a fixed order.
+func Edges() [][2]Status {
+	var edges [][2]Status
+	for _, from := range allStatuses {
+		for _, to := range transitions[from] {
+			edges = append(edges, [2]Status{from, to})
+		}
+	}
+	return edges
 }
 
 // CanTransitionTo reports whether from -> next is a legal edge.
@@ -60,6 +97,7 @@ type Order struct {
 	TotalAmount     int64
 	Currency        string
 	PaymentMethodID string
+	SagaID          string
 	Items           []Item
 	CreatedAt       time.Time
 	UpdatedAt       time.Time

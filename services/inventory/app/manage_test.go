@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/tunedev/go-resilient-commerce-lab/services/inventory/app"
 	"github.com/tunedev/go-resilient-commerce-lab/services/inventory/domain"
@@ -13,7 +14,7 @@ func TestManageCommitReturnsTheUpdatedReservationAndEmitsItsEvent(t *testing.T) 
 	want := domain.Reservation{ID: "resv_1", Status: domain.StatusCommitted}
 	store := &fakeStore{commitResult: want}
 
-	got, err := app.NewManage(store).Commit(context.Background(), "resv_1")
+	got, err := app.NewManage(store, time.Hour).Commit(context.Background(), "resv_1")
 	if err != nil {
 		t.Fatalf("Commit: %v", err)
 	}
@@ -33,7 +34,7 @@ func TestManageReleaseReturnsTheUpdatedReservationAndEmitsItsEvent(t *testing.T)
 	want := domain.Reservation{ID: "resv_1", Status: domain.StatusReleased}
 	store := &fakeStore{releaseResult: want}
 
-	got, err := app.NewManage(store).Release(context.Background(), "resv_1")
+	got, err := app.NewManage(store, time.Hour).Release(context.Background(), "resv_1")
 	if err != nil {
 		t.Fatalf("Release: %v", err)
 	}
@@ -52,7 +53,7 @@ func TestManageReleaseReturnsTheUpdatedReservationAndEmitsItsEvent(t *testing.T)
 func TestManageCommitSurfacesIllegalTransitionUnchanged(t *testing.T) {
 	store := &fakeStore{commitErr: domain.ErrIllegalTransition}
 
-	_, err := app.NewManage(store).Commit(context.Background(), "resv_1")
+	_, err := app.NewManage(store, time.Hour).Commit(context.Background(), "resv_1")
 	if !errors.Is(err, domain.ErrIllegalTransition) {
 		t.Fatalf("err = %v, want ErrIllegalTransition", err)
 	}
@@ -61,7 +62,7 @@ func TestManageCommitSurfacesIllegalTransitionUnchanged(t *testing.T) {
 func TestManageReleaseSurfacesIllegalTransitionUnchanged(t *testing.T) {
 	store := &fakeStore{releaseErr: domain.ErrIllegalTransition}
 
-	_, err := app.NewManage(store).Release(context.Background(), "resv_1")
+	_, err := app.NewManage(store, time.Hour).Release(context.Background(), "resv_1")
 	if !errors.Is(err, domain.ErrIllegalTransition) {
 		t.Fatalf("err = %v, want ErrIllegalTransition", err)
 	}
@@ -71,7 +72,7 @@ func TestManageSetStockPassesThroughAndReturnsTheItem(t *testing.T) {
 	want := domain.Item{SKU: "playstation-5", AvailableQuantity: 10}
 	store := &fakeStore{setStockItem: want}
 
-	got, err := app.NewManage(store).SetStock(context.Background(), "playstation-5", 10)
+	got, err := app.NewManage(store, time.Hour).SetStock(context.Background(), "playstation-5", 10)
 	if err != nil {
 		t.Fatalf("SetStock: %v", err)
 	}
@@ -80,5 +81,34 @@ func TestManageSetStockPassesThroughAndReturnsTheItem(t *testing.T) {
 	}
 	if store.setStockSKU != "playstation-5" || store.setStockQty != 10 {
 		t.Errorf("SetStock called with (%q, %d)", store.setStockSKU, store.setStockQty)
+	}
+}
+
+func TestManageExtendPassesTheConfiguredTTL(t *testing.T) {
+	want := domain.Reservation{ID: "resv_1", Status: domain.StatusReserved}
+	store := &fakeStore{extendResult: want}
+
+	got, err := app.NewManage(store, 15*time.Minute).Extend(context.Background(), "resv_1")
+	if err != nil {
+		t.Fatalf("Extend: %v", err)
+	}
+	if got != want {
+		t.Errorf("got = %+v, want %+v", got, want)
+	}
+	if store.extendID != "resv_1" || store.extendTTL != 15*time.Minute {
+		t.Errorf("Extend called with (%q, %v), want (resv_1, 15m)", store.extendID, store.extendTTL)
+	}
+}
+
+func TestManageGetItemPassesThroughAndReturnsTheItem(t *testing.T) {
+	want := domain.Item{SKU: "playstation-5", AvailableQuantity: 4}
+	store := &fakeStore{getItemResult: want}
+
+	got, err := app.NewManage(store, time.Hour).GetItem(context.Background(), "playstation-5")
+	if err != nil {
+		t.Fatalf("GetItem: %v", err)
+	}
+	if got != want || store.getItemSKU != "playstation-5" {
+		t.Errorf("got = %+v for sku %q, want %+v for playstation-5", got, store.getItemSKU, want)
 	}
 }

@@ -20,7 +20,7 @@ type stubStore struct {
 	getErr  error
 }
 
-func (s *stubStore) CreateOrder(_ context.Context, o domain.Order, _ []outbox.Event, _ *idempotency.Completion) error {
+func (s *stubStore) CreateOrder(_ context.Context, o domain.Order, _ domain.Saga, _ []outbox.Event, _ *idempotency.Completion) error {
 	s.created = o
 	return nil
 }
@@ -31,7 +31,7 @@ func (s *stubStore) GetOrder(_ context.Context, id string) (domain.Order, error)
 	}
 	return domain.Order{
 		ID: id, CustomerID: "cust_1", Status: domain.StatusPending,
-		TotalAmount: 150000, Currency: "NGN", PaymentMethodID: "pm_ok",
+		TotalAmount: 150000, Currency: "NGN", PaymentMethodID: "pm_ok", SagaID: "saga_1",
 		Items: []domain.Item{{SKU: "playstation-5", Quantity: 1, UnitPrice: 150000}},
 	}, nil
 }
@@ -49,7 +49,7 @@ func (p stubPricer) Currency() string { return "NGN" }
 
 func newMux(store app.OrderStore, pricer app.Pricer) *http.ServeMux {
 	handler := orderhttp.NewHandler(
-		app.NewCreateOrder(store, pricer, func() string { return "ord_test" }),
+		app.NewCreateOrder(store, pricer, func() string { return "ord_test" }, func() string { return "saga_test" }),
 		app.NewGetOrder(store),
 	)
 	mux := http.NewServeMux()
@@ -155,6 +155,7 @@ func TestGetReturnsOrderWithItems(t *testing.T) {
 	var got struct {
 		OrderID string `json:"order_id"`
 		Status  string `json:"status"`
+		SagaID  string `json:"saga_id"`
 		Items   []struct {
 			SKU       string `json:"sku"`
 			UnitPrice int64  `json:"unit_price"`
@@ -168,6 +169,9 @@ func TestGetReturnsOrderWithItems(t *testing.T) {
 	}
 	if len(got.Items) != 1 || got.Items[0].SKU != "playstation-5" {
 		t.Errorf("items = %+v", got.Items)
+	}
+	if got.SagaID != "saga_1" {
+		t.Errorf("saga_id = %q, want saga_1", got.SagaID)
 	}
 }
 

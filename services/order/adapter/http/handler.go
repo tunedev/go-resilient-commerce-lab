@@ -47,6 +47,7 @@ type orderResponse struct {
 	TotalAmount     int64          `json:"total_amount"`
 	Currency        string         `json:"currency"`
 	PaymentMethodID string         `json:"payment_method_id"`
+	SagaID          string         `json:"saga_id"`
 	Items           []itemResponse `json:"items"`
 	CreatedAt       time.Time      `json:"created_at"`
 	UpdatedAt       time.Time      `json:"updated_at"`
@@ -107,6 +108,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		TotalAmount:     order.TotalAmount,
 		Currency:        order.Currency,
 		PaymentMethodID: order.PaymentMethodID,
+		SagaID:          order.SagaID,
 		Items:           items,
 		CreatedAt:       order.CreatedAt,
 		UpdatedAt:       order.UpdatedAt,

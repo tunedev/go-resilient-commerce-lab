@@ -768,8 +768,9 @@
   <!-- 1. Top-of-page text. Change SYSTEM_NAME, the accented words, and the subtitle. -->
   <span class="eyebrow"><span class="dot"></span> go-resilient-commerce-lab</span>
   <h1>The order path <span class="accent">and the transaction boundary</span></h1>
-  <p class="sub">Four services, four separate databases, and one transaction that carries the order row,
-     its items, its outbox event and its idempotency key together.</p>
+  <p class="sub">Four services, four separate databases, one transaction that carries the order row,
+     its items, its saga, its outbox event and its idempotency key together, and the saga that
+     carries the order across inventory and payment over HTTP.</p>
 </header>
 
 <div class="controls">
@@ -811,9 +812,10 @@
      Aim for 3-6 flows; more than 6 clutters the bar. -->
 <nav class="flowtabs" aria-label="Scenarios">
   <button class="flowtab" data-flow="create_order" aria-pressed="true"><span class="num">1</span> Create an order (POST /orders)</button>
-  <button class="flowtab" data-flow="duplicate_key" aria-pressed="false"><span class="num">2</span> Repeat the key (replay, conflict)</button>
-  <button class="flowtab" data-flow="outbox_drain" aria-pressed="false"><span class="num">3</span> Drain the outbox</button>
-  <button class="flowtab" data-flow="telemetry" aria-pressed="false"><span class="num">4</span> Traces and metrics</button>
+  <button class="flowtab" data-flow="saga_advance" aria-pressed="false"><span class="num">2</span> Advance a saga (inventory, payment)</button>
+  <button class="flowtab" data-flow="duplicate_key" aria-pressed="false"><span class="num">3</span> Repeat the key (replay, conflict)</button>
+  <button class="flowtab" data-flow="outbox_drain" aria-pressed="false"><span class="num">4</span> Drain the outbox</button>
+  <button class="flowtab" data-flow="telemetry" aria-pressed="false"><span class="num">5</span> Traces and metrics</button>
 </nav>
 
 <p class="scenario-note">Shortcuts: <kbd>Space</kbd> play/pause · <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> step · <kbd>1</kbd>&ndash;<kbd id="kbFlowMax">3</kbd> flow · <kbd>O</kbd> mode · <kbd>T</kbd> theme · <kbd>F</kbd> fullscreen · <kbd>R</kbd> reset layout · Drag nodes to reposition</p>
@@ -856,7 +858,7 @@
       <div class="txbox" id="txbox" style="left: 40%; top: 3%; width: 31%; height: 53%;">
         <span class="tx-label">one transaction</span>
         <span class="tx-db">orders database</span>
-        <span class="tx-foot">All four rows commit together or not at all.
+        <span class="tx-foot">All five writes commit together or not at all.
           No transaction reaches past this line.</span>
       </div>
 
@@ -873,14 +875,13 @@
       <div class="node" data-role="orch" data-id="order" style="left: 20%; top: 24%;">
         <div class="icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg></div>
         <div class="label">order-service</div>
-        <div class="tech">Go · POST /orders<br>GET /orders/{id}<br>/healthz /readyz /metrics</div>
+        <div class="tech">Go · POST /orders<br>GET /orders/{id}<br>saga sweeper</div>
         <div class="port">:8080</div>
         <span class="step-badge">·</span>
       </div>
 
-      <!-- A second implemented service. Its own database, own outbox
-           publisher and own expiry sweeper; the order path above never
-           calls it, so it carries no wires into these flows. -->
+      <!-- Inventory: its own database, outbox publisher and expiry sweeper.
+           The order service's saga calls it over HTTP. -->
       <div class="node" data-role="orch" data-id="inventory" style="left: 20%; top: 44%; width: 190px;">
         <div class="icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg></div>
         <div class="label">inventory-service</div>
@@ -889,10 +890,9 @@
         <span class="step-badge">·</span>
       </div>
 
-      <!-- A third implemented service and the external system it talks to.
-           payment-service has its own database, its own outbox publisher and a
-           reconciliation loop; nothing calls it, and the order path above never
-           reaches it, so neither node carries a wire into these flows. -->
+      <!-- Payment and the external system it talks to. payment-service has its
+           own database, outbox publisher and reconciliation loop; the order
+           service's saga calls it over HTTP. -->
       <div class="node" data-role="orch" data-id="payment" style="left: 20%; top: 61%; width: 190px;">
         <div class="icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg></div>
         <div class="label">payment-service</div>
@@ -923,6 +923,11 @@
       <div class="node compact" data-role="vector" data-id="tx_items" style="left: 55%; top: 22%;">
         <div class="label">order_items</div>
         <div class="tech">one row per line item</div>
+        <span class="step-badge">·</span>
+      </div>
+      <div class="node compact" data-role="vector" data-id="tx_saga" style="left: 55%; top: 41%;">
+        <div class="label">order_sagas</div>
+        <div class="tech">the running saga · its reservations</div>
         <span class="step-badge">·</span>
       </div>
       <div class="node compact" data-role="vector" data-id="tx_outbox" style="left: 42%; top: 33%;">
@@ -1054,7 +1059,7 @@ const flows = {
   /* ───── 1. The write path, and the transaction that holds it together ───── */
   create_order: {
     name: "Create an order",
-    note: "Four writes, one transaction. Moving any one of them outside it breaks a test.",
+    note: "Five writes, one transaction. Moving any one of them outside it breaks a test.",
     steps: [
       {
         from:"labctl", to:"order", color:"--c-user",
@@ -1106,7 +1111,7 @@ INSERT INTO orders
 VALUES
   ('ord_2f0c...', 'cust_lab', 'pending',
    49900, 'USD', 'pm_ok');`,
-        chips:["status pending","1 of 4 writes"]
+        chips:["status pending","1 of 5 writes"]
       },
       {
         from:"order", to:"tx_items", color:"--c-vector",
@@ -1119,7 +1124,24 @@ VALUES
   (order_id, sku, quantity, unit_price)
 VALUES
   ('ord_2f0c...', 'playstation-5', 1, 49900);`,
-        chips:["same transaction","2 of 4 writes"]
+        chips:["same transaction","2 of 5 writes"]
+      },
+      {
+        from:"order", to:"tx_saga", color:"--c-vector",
+        title:"Insert the running saga",
+        route:"INSERT INTO order_sagas",
+        tx:true,
+        desc:"Every order is born with a saga at its first step, <code>reserve_inventory</code>, due now. Writing it in the same transaction means there is never an order with nothing to drive it, nor a saga for an order that does not exist.",
+        payload:
+`INSERT INTO order_sagas
+  (id, order_id, current_step, status,
+   compensation_cause, retry_count, version,
+   next_attempt_at, step_started_at)
+VALUES
+  ('saga_7c1e...', 'ord_2f0c...',
+   'reserve_inventory', 'running',
+   NULL, 0, 0, now(), now());`,
+        chips:["same transaction","3 of 5 writes"]
       },
       {
         from:"order", to:"tx_outbox", color:"--c-vector",
@@ -1149,14 +1171,14 @@ VALUES
       "unit_price": 49900 }
   ]
 }`,
-        chips:["same transaction","3 of 4 writes"]
+        chips:["same transaction","4 of 5 writes"]
       },
       {
         from:"order", to:"tx_idem", color:"--c-vector",
         title:"Complete the key, then COMMIT",
         route:"UPDATE idempotency_keys; COMMIT",
         tx:true,
-        desc:"The claimed key flips to <code>completed</code> and stores the exact response bytes, inside the same transaction. The commit makes all four writes visible at once.",
+        desc:"The claimed key flips to <code>completed</code> and stores the exact response bytes, inside the same transaction. The commit makes all five writes visible at once.",
         payload:
 `UPDATE idempotency_keys
    SET state = 'completed',
@@ -1167,7 +1189,7 @@ VALUES
  WHERE key = $1 AND state = 'in_progress';
 
 COMMIT;`,
-        chips:["4 of 4 writes","commit"]
+        chips:["5 of 5 writes","commit"]
       },
       {
         from:"order", to:"labctl", color:"--c-orch",
@@ -1187,7 +1209,108 @@ Content-Type: application/json
     ]
   },
 
-  /* ───── 2. What the same key does the second and third time ───── */
+  /* ───── 2. The saga carries the order across inventory and payment ───── */
+  saga_advance: {
+    name: "Advance a saga",
+    note: "A lease, a synchronous call under a derived key, and a version-guarded record. Each service writes only its own database.",
+    steps: [
+      {
+        from:"order", to:"tx_saga", color:"--c-seed",
+        title:"Lease the due sagas",
+        route:"UPDATE order_sagas ... RETURNING",
+        desc:"The saga sweeper ticks and leases a batch of due sagas by moving <code>next_attempt_at</code> ahead in one statement. No row lock is held while the step runs; a second sweeper no longer sees these sagas as due.",
+        payload:
+`UPDATE order_sagas
+   SET next_attempt_at = now() + $1::interval,
+       updated_at = now()
+ WHERE id IN (SELECT id FROM order_sagas
+               WHERE status = 'running'
+                 AND next_attempt_at <= now()
+               ORDER BY next_attempt_at
+               FOR UPDATE SKIP LOCKED
+               LIMIT $2)
+RETURNING ...`,
+        chips:["lease 30s","batch 10"]
+      },
+      {
+        from:"order", to:"inventory", color:"--c-orch",
+        title:"Reserve each item",
+        route:"POST /inventory/reservations",
+        desc:"<code>reserve_inventory</code> reserves item by item under a derived key. A retry, a second sweeper or a re-send after a crash carries the same key and gets the same reservation back.",
+        payload:
+`POST /inventory/reservations
+
+{
+  "order_id": "ord_2f0c...",
+  "sku": "playstation-5",
+  "quantity": 1,
+  "idempotency_key":
+    "saga_7c1e...:reserve_inventory:playstation-5"
+}`,
+        chips:["derived key","synchronous answer"]
+      },
+      {
+        from:"order", to:"tx_saga", color:"--c-vector",
+        title:"Record the result",
+        route:"UPDATE order_sagas ... AND version = $2",
+        desc:"The answer goes through <code>domain.Advance</code>. The saga row, the order's new status and the reservation ids commit in one transaction. The saga's version is checked first, so a superseded sweeper learns it was superseded.",
+        payload:
+`UPDATE order_sagas
+   SET current_step = 'start_payment', ...,
+       version = version + 1
+ WHERE id = $1 AND version = $2;
+
+UPDATE orders SET status = 'inventory_reserved'
+ WHERE id = $1 AND status = ANY($3);`,
+        chips:["version guard","one transaction"]
+      },
+      {
+        from:"order", to:"payment", color:"--c-orch",
+        title:"Mark payment_pending, then charge",
+        route:"POST /payments",
+        desc:"<code>start_payment</code> records the order as <code>payment_pending</code> before it sends the charge. Every charge, including each later poll of an unknown payment, carries the <code>start_payment</code> key, so the payment service never charges twice.",
+        payload:
+`POST /payments
+
+{
+  "order_id": "ord_2f0c...",
+  "amount_minor": 49900,
+  "currency": "USD",
+  "payment_method_id": "pm_ok",
+  "idempotency_key": "saga_7c1e...:start_payment"
+}`,
+        chips:["intent first","same key every time"]
+      },
+      {
+        from:"payment", to:"mockpay", color:"--c-orch",
+        title:"Payment charges the provider",
+        route:"POST /charges",
+        desc:"A <code>succeeded</code> or <code>declined</code> answer from the provider is definitive. Anything else leaves the payment <code>unknown</code>, and the saga parks the order in <code>awaiting_reconciliation</code> instead of compensating.",
+        payload:
+`payment unknown   -> order awaiting_reconciliation;
+                     each poll extends every hold
+                     and re-sends the same charge
+payment failed    -> release_inventory, order cancelled
+payment succeeded -> confirm_order`,
+        chips:["unknown is not failed"]
+      },
+      {
+        from:"order", to:"inventory", color:"--c-orch",
+        title:"Commit the reservations",
+        route:"POST /inventory/reservations/{id}/commit",
+        desc:"<code>confirm_order</code> commits each held reservation. Commit is idempotent on its own target state, so a retried confirm does not read its own earlier commit as a refusal. The order ends <code>confirmed</code> and <code>OrderConfirmed</code> is appended to the outbox.",
+        payload:
+`POST /inventory/reservations/res_.../commit
+
+-> order payment_succeeded -> confirmed
+-> saga status completed
+-> outbox: OrderConfirmed`,
+        chips:["idempotent commit","terminal"]
+      }
+    ]
+  },
+
+  /* ───── 3. What the same key does the second and third time ───── */
   duplicate_key: {
     name: "Repeat the key",
     note: "Same key and same body replays the stored response; same key and a different body is rejected.",
@@ -1291,7 +1414,7 @@ Content-Type: application/json
     ]
   },
 
-  /* ───── 3. The event path, as far as it goes ───── */
+  /* ───── 4. The event path, as far as it goes ───── */
   outbox_drain: {
     name: "Drain the outbox",
     note: "The publisher runs in the order-service process and hands events to a log sink.",
@@ -1348,7 +1471,7 @@ Content-Type: application/json
     ]
   },
 
-  /* ───── 4. Two telemetry paths that do not meet until Grafana ───── */
+  /* ───── 5. Two telemetry paths that do not meet until Grafana ───── */
   telemetry: {
     name: "Traces and metrics",
     note: "Traces go through the collector. Metrics do not: Prometheus scrapes the service itself.",
@@ -1897,7 +2020,7 @@ const CONFIG = {
   // Default fallback flow used when an `onlyMode` flow becomes invalid.
   fallbackFlow: "create_order",
   // Maps keyboard digits 1..N to flow keys. Order matches the tab order above.
-  keyboardFlowOrder: ["create_order", "duplicate_key", "outbox_drain", "telemetry"],
+  keyboardFlowOrder: ["create_order", "saga_advance", "duplicate_key", "outbox_drain", "telemetry"],
   // Two-mode toggle for the "O" shortcut.
   toggleModes: ["command", "event"]
 };

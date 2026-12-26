@@ -7,6 +7,8 @@ var (
 	ErrIllegalTransition = errors.New("illegal reservation status transition")
 	// ErrReservationNotFound is returned when no reservation exists for an id.
 	ErrReservationNotFound = errors.New("reservation not found")
+	// ErrItemNotFound is returned when no inventory item exists for a sku.
+	ErrItemNotFound = errors.New("item not found")
 	// ErrInsufficientStock is returned when an item cannot cover a requested quantity.
 	ErrInsufficientStock = errors.New("insufficient stock")
 	// ErrMissingOrderID is returned when order_id is empty.
